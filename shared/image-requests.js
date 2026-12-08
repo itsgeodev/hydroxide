@@ -1,11 +1,6 @@
+import { IMAGE_MIME_TYPES } from './chat-images.js';
+
 export const IMAGE_ASPECT_RATIOS = ['1:1', '3:2', '2:3'];
-export const IMAGE_MIME_TYPES = [
-  'image/png',
-  'image/jpeg',
-  'image/webp',
-  'image/gif',
-  'image/avif',
-];
 const states = ['ready', 'generating', 'completed', 'error', 'stopped'];
 
 export function normalizeImageRequest(input, { recover = false } = {}) {
@@ -68,27 +63,41 @@ export function imageIds(chats) {
   return [
     ...new Set(
       chats.flatMap((chat) =>
-        chat.messages.flatMap(
-          (message) => message.imageRequest?.images?.map((image) => image.id) || [],
-        ),
+        chat.messages.flatMap((message) => [
+          ...(message.imageRequest?.images || []).map((image) => image.id),
+          ...(message.attachments || []).map((image) => image.id),
+        ]),
       ),
     ),
   ];
 }
 
-export function conversationMessages(messages) {
-  return messages
+export function conversationMessages(messages, attachedImages = new Map()) {
+  const used = new Set();
+  return messages.slice().reverse()
     .map((message) => {
       const image = message.imageRequest;
       const summary = image
         ? `[Image ${image.status === 'completed' ? 'generated' : 'request prepared'}: ${image.prompt || image.title}]`
         : '';
+      const images = [];
+      const labels = [];
+      for (const attachment of message.attachments || []) {
+        if (attachedImages.has(attachment.id) && !used.has(attachment.id)) {
+          used.add(attachment.id);
+          images.push(attachedImages.get(attachment.id));
+        } else {
+          labels.push(`[Attached image: ${attachment.name}]`);
+        }
+      }
       return {
         role: message.role,
-        content: [message.content, summary].filter(Boolean).join('\n\n'),
+        content: [message.content, summary, ...labels].filter(Boolean).join('\n\n'),
+        ...(images.length && { images }),
       };
     })
-    .filter((message) => message.content.trim());
+    .filter((message) => message.content.trim() || message.images?.length)
+    .reverse();
 }
 
 export function conversationMarkdown(chat) {
@@ -98,7 +107,8 @@ export function conversationMarkdown(chat) {
       const details = image
         ? `\n\n### Image request\n\n${image.prompt}\n\nCanvas: ${image.aspectRatio}. Status: ${image.status}.${image.images?.length ? `\n\nImage model: ${image.images[0].model || image.modelSelection?.modelId || 'Image model'}. Generated files are included in a full workspace backup.` : ''}`
         : '';
-      return `## ${message.role === 'user' ? 'You' : message.model || 'Assistant'}\n\n${message.content}${details}`;
+      const attachments = (message.attachments || []).map((image) => `\n\nAttached image: ${image.name}`).join('');
+      return `## ${message.role === 'user' ? 'You' : message.model || 'Assistant'}\n\n${message.content}${attachments}${details}`;
     })
     .join('\n\n')}`;
 }

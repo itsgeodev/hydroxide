@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { SpinnerGap } from '@phosphor-icons/react';
 import { enabledModels } from '../../shared/model-capabilities.js';
+import ChoiceMenu from './ChoiceMenu.jsx';
 import {
   AUTOFILL_BATCH_SIZE,
   AUTOFILL_SOURCE_LIMIT,
@@ -75,25 +76,21 @@ export default function PricingAutofill({ provider, providers, onApply, cloud, c
   }
 
   return (
-    <form className="pricing-autofill" onSubmit={run}>
-      <label className="settings-field">
+    <form className="pricing-autofill" onSubmit={run} noValidate>
+      <div className="settings-field">
         <span>Autofill model</span>
-        <select
+        <ChoiceMenu
+          label="Autofill model"
           value={agent ? selection : ''}
-          onChange={(event) => setSelection(event.target.value)}
-          required
+          onChange={setSelection}
           disabled={running || !agents.length}
-        >
-          <option value="">
-            {agents.length ? 'Choose a chat model' : 'Enable a chat model first'}
-          </option>
-          {agents.map((model) => (
-            <option key={agentKey(model)} value={agentKey(model)}>
-              {model.provider.name} · {model.name || model.id}
-            </option>
-          ))}
-        </select>
-      </label>
+          placeholder={agents.length ? 'Choose a chat model' : 'Enable a chat model first'}
+          options={agents.map((model) => ({
+            value: agentKey(model),
+            label: `${model.provider.name} · ${model.name || model.id}`,
+          }))}
+        />
+      </div>
       <div className="settings-field">
         <label htmlFor={sourceId}>Provider pricing source</label>
         <textarea

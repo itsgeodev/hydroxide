@@ -60,7 +60,7 @@ export default function CustomProviderForm({ onCreate, onCancel, cloud }) {
   }
 
   return (
-    <form className="custom-provider-form" onSubmit={submit} aria-labelledby={`${formId}-title`}>
+    <form className="custom-provider-form" onSubmit={submit} aria-labelledby={`${formId}-title`} noValidate>
       <div className="settings-section-title">
         <div>
           <h3 id={`${formId}-title`}>Connect a custom provider</h3>

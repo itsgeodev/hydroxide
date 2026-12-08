@@ -1,0 +1,59 @@
+:is(.account-gate, .backup-password) {
+  --settings-bg: var(--surface);
+  --settings-raised: var(--raised);
+  --settings-field: var(--bg);
+  --settings-border: var(--border);
+  --settings-text: var(--text);
+  --settings-muted: var(--muted);
+  --settings-accent: var(--accent);
+  --settings-danger: var(--error);
+}
+.account-gate {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--bg);
+}
+.account-card, .backup-password {
+  box-sizing: border-box;
+  width: min(100%, 420px);
+  padding: clamp(20px, 5vw, 36px);
+  border: 1px solid var(--settings-border);
+  border-radius: 20px;
+  background: var(--settings-bg);
+  color: var(--settings-text);
+  box-shadow: var(--shadow);
+}
+.account-card h1, .backup-password h2 {
+  margin: 0;
+  font-size: 1.65rem;
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+}
+.account-card p, .backup-password p {
+  margin: 8px 0 20px;
+  color: var(--settings-muted);
+}
+.account-wordmark {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin-bottom: 20px;
+  font-weight: 600;
+}
+.account-wordmark img { width: 24px; height: 24px; }
+.account-card form { display: grid; gap: 16px; }
+.account-card > .settings-text-button { margin: 16px 0 0; padding-inline: 0; }
+.backup-password { width: min(calc(100% - 32px), 420px); margin: auto; }
+.backup-password::backdrop { background: var(--overlay); }
+.backup-password .settings-backup-actions { margin-top: 18px; }
+.stored-secret {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.stored-secret input { flex: 1 1 110px; min-width: 0; }
+.stored-secret .settings-button { min-height: 36px; padding: 6px 10px; }
+.settings-backup-detail .settings-text-button { margin-top: 8px; padding-inline: 0; }

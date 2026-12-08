@@ -1,2 +1,2 @@
-export const accounts = null;
+export { accounts } from './account/accounts.js';
 export const touchLayout = null;

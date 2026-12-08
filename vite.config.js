@@ -6,7 +6,7 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      '#workspace-entry': fileURLToPath(new URL('./src/App.jsx', import.meta.url)),
+      '#workspace-entry': fileURLToPath(new URL('./src/account/AccountGate.jsx', import.meta.url)),
       '#workspace-edition': fileURLToPath(new URL('./src/desktop-edition.js', import.meta.url)),
     },
   },
@@ -14,6 +14,6 @@ export default defineConfig({
     host: '127.0.0.1',
     port: 5173,
     strictPort: true,
-    proxy: { '/api': { target: 'http://127.0.0.1:3001', changeOrigin: false } },
+    proxy: { '/api': { target: 'http://127.0.0.1:3001', changeOrigin: false, ws: true } },
   },
 });

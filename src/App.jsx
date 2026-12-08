@@ -10,19 +10,34 @@ import {
   DotsThree,
   DownloadSimple,
   GearSix,
+  GitDiff,
   Globe,
   MagnifyingGlass,
+  Microphone,
+  Paperclip,
   PencilSimple,
   Plus,
   ShieldCheck,
   SidebarSimple,
   Stop,
   Trash,
+  Warning,
   X,
 } from '@phosphor-icons/react';
 import ModelPicker from './components/ModelPicker.jsx';
 import ChatCosts from './components/ChatCosts.jsx';
 import Message from './components/Message.jsx';
+import WorkspaceMode from './components/WorkspaceMode.jsx';
+import ChoiceMenu from './components/ChoiceMenu.jsx';
+import VoiceCapture from './components/VoiceCapture.jsx';
+import { useVoiceInput, voiceWav } from './lib/voice-input.js';
+import AppDialog, { ConfirmationDialog } from './components/AppDialog.jsx';
+import BackupImportDialog from './components/BackupImportDialog.jsx';
+import { AgentActivity, AgentDialogs, AgentProjectMenu, AgentTranscript, useAgentWorkspace } from './components/AgentWorkspace.jsx';
+import AgentLaunch from './components/AgentLaunch.jsx';
+import AgentDotField from './components/AgentDotField.jsx';
+import { agentPreference, APPROVAL_MODES } from './lib/agent.js';
+import { AgentDevicePicker, AgentDevicesSettings, useAgentDevices } from './components/AgentDevices.jsx';
 import { accounts, touchLayout } from '#workspace-edition';
 import brandMark from './assets/hydroxide.svg?raw';
 import {
@@ -32,7 +47,6 @@ import {
 } from './components/WorkspaceEffects.jsx';
 import {
   STORAGE_KEY,
-  backupHasPlaintextCredentials,
   emptyWorkspace,
   loadWorkspace,
   localTitle,
@@ -44,8 +58,10 @@ import {
 } from './lib/storage.js';
 import { ModelIcon } from './lib/providers.jsx';
 import { inferModelKind } from '../shared/model-capabilities.js';
+import { MAX_CHAT_IMAGES_PER_MESSAGE } from '../shared/chat-images.js';
 import { recordChatCost } from '../shared/model-pricing.js';
 import { WEB_PROVIDERS } from '../shared/web-search.js';
+import { voiceFormat, voiceReady } from '../shared/voice.js';
 import {
   conversationMessages,
   conversationMarkdown,
@@ -61,6 +77,8 @@ import {
   validateImageBackup,
 } from './lib/media-store.js';
 import { useGenerationJobs } from './lib/generation-jobs.js';
+import { loadConversationImages, prepareChatImage } from './lib/chat-images.js';
+import { useSidebarSwipe } from './lib/sidebar-swipe.js';
 import {
   applyColorSettings,
   clearAppliedColorSettings,
@@ -72,8 +90,8 @@ const ImageGenerationCard = lazy(() => import('./components/ImageGenerationCard.
 const compactQuery = '(max-width: 800px)';
 const useAccountWorkspace = accounts?.useWorkspace ?? (() => null);
 const useTouchLayout = touchLayout?.useLayout ?? (() => false);
-const useSidebarSwipe = touchLayout?.useSidebarSwipe ?? (() => {});
 const BackupPassword = accounts?.BackupPassword;
+const approvalOptions = APPROVAL_MODES.map(({ id, label }) => ({ value: id, label }));
 
 function download(content, filename, type = 'application/json') {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -84,7 +102,7 @@ function download(content, filename, type = 'application/json') {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function App({ account: session = null, onSignOut }) {
+export default function App({ account: session = null, onSignOut, onConnectAccount }) {
   const account = accounts ? session : null;
   const modifierKey = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Command' : 'Ctrl';
   const [workspace, updateWorkspace] = useState(() => {
@@ -110,6 +128,15 @@ export default function App({ account: session = null, onSignOut }) {
     }
   });
   const [settingsTab, setSettingsTab] = useState(null);
+  const [agentCapabilities, setAgentCapabilities] = useState(null);
+  const localAgent = agentCapabilities?.agent === true;
+  const agentEnabled = localAgent || (!!account && agentCapabilities?.remoteAgent === true);
+  const [mode, setMode] = useState('chat');
+  const [classifier, setClassifier] = useState(() => agentPreference('classifier'));
+  const showAgent = agentEnabled && mode === 'agent';
+  const agentDevices = useAgentDevices({ account, local: localAgent, visible: showAgent || !!settingsTab });
+  const [confirmation, setConfirmation] = useState(null);
+  const confirmationPending = useRef(false);
   const [compact, setCompact] = useState(() => window.matchMedia(compactQuery).matches);
   const mobileLayout = useTouchLayout();
   const sidebarOverlay = compact || mobileLayout;
@@ -121,6 +148,7 @@ export default function App({ account: session = null, onSignOut }) {
   const chatJobs = useGenerationJobs();
   const imageJobs = useGenerationJobs();
   const [importingWorkspace, setImportingWorkspace] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [backupPassword, setBackupPassword] = useState(null);
   const passwordRequest = useRef(null);
   const importLock = useRef(false);
@@ -128,14 +156,17 @@ export default function App({ account: session = null, onSignOut }) {
   const [toast, setToast] = useState(workspace.loadError || '');
   const [showNewResponse, setShowNewResponse] = useState(false);
   const [rename, setRename] = useState(null);
+  const [agentLaunch, setAgentLaunch] = useState(null);
+  const [imageDraft, setImageDraft] = useState([]);
+  const [imageTaskStatus, setImageTaskStatus] = useState('');
+  const [imageFeedback, setImageFeedback] = useState('');
+  const imagePicker = useRef(null);
+  const imageTask = useRef(null);
   const composer = useRef(null),
     composerDock = useRef(null),
     composerShell = useRef(null),
     composerStart = useRef(null),
-    fileInput = useRef(null),
     conversation = useRef(null),
-    importCategory = useRef('all'),
-    renameDialog = useRef(null),
     sidebar = useRef(null),
     main = useRef(null),
     sidebarTrigger = useRef(null),
@@ -156,6 +187,7 @@ export default function App({ account: session = null, onSignOut }) {
     ? accounts.createMedia(account.username)
     : { getImage, saveImages, putImages, deleteImages, exportImages }, [account]);
   const { settings, chats, currentChatId, selectedModel, draft } = workspace;
+  useLayoutEffect(resetImageDraft, [currentChatId]);
   const webEnabled = workspace.webEnabled ?? settings.webSearch.enabled;
   const setDraft = (draft) => setWorkspace((current) => current.draft === draft ? current : { ...current, draft });
   const setWebEnabled = (webEnabled) => setWorkspace((current) => current.webEnabled === webEnabled ? current : { ...current, webEnabled });
@@ -190,6 +222,51 @@ export default function App({ account: session = null, onSignOut }) {
     webEnabled: w.settings.webSearch.enabled === next.webSearch.enabled ? w.webEnabled : null,
   }));
   const showSettings = useCallback((tab = 'providers') => setSettingsTab(tab), []);
+  function confirmAction(options) {
+    if (confirmationPending.current) return Promise.resolve(false);
+    confirmationPending.current = true;
+    return new Promise((resolve) => setConfirmation({ ...options, resolve }));
+  }
+  const agent = useAgentWorkspace({
+    visible: showAgent, providers: settings.providers, classifier, fallbackModel: selectedModel,
+    connection: agentDevices, beforeRun: account ? cloud?.flush : null,
+    web: webEnabled ? { enabled: true, provider: searchProvider, ...(!account && { apiKey: settings[searchProvider].apiKey }) } : null,
+    scroll: conversation, nearBottom, confirm: confirmAction, onSettings: showSettings,
+    onLaunch: () => {
+      if (!motionEnabled) return;
+      const shell = composerShell.current;
+      if (!shell) return;
+      if (!agent.sessionId) {
+        composerStart.current = { agent: true, top: shell.getBoundingClientRect().top };
+      }
+      setAgentLaunch(performance.now());
+    },
+  });
+  const visibleDraft = showAgent ? agent.draft : draft;
+  const visibleChatId = showAgent ? agent.sessionId : currentChatId;
+  const visibleChatTitle = showAgent
+    ? agent.snapshot?.session.title || agent.sessions.find((item) => item.id === visibleChatId)?.title
+    : activeChat?.title;
+  const hasConversation = showAgent ? Boolean(agent.sessionId || agent.starting) : Boolean(activeChat);
+  const showFullAccessWarning = showAgent && agent.fullAccess && !hasConversation;
+  const agentRunning = agent.busy || agent.starting;
+  const agentWaiting = !!(agent.snapshot?.questions.length || agent.snapshot?.approvals.some((request) => !request.checking));
+  const composerModel = showAgent ? agent.model : model;
+  const composerBusy = showAgent ? agentRunning || agent.working || !agent.ready
+    : Boolean(generation || imageTaskStatus) || importingWorkspace;
+  const voiceConnection = settings.voice;
+  const voice = useVoiceInput(JSON.stringify([showAgent, currentChatId, voiceConnection?.format, voiceConnection?.endpoint]), motionEnabled);
+  const voiceCaptured = ['recording', 'ready', 'retry'].includes(voice.phase);
+  const voiceWaiting = ['opening', 'transcribing'].includes(voice.phase);
+  const micLabel = voice.phase === 'retry' ? 'Retry transcription'
+    : voiceCaptured ? 'Transcribe into draft' : 'Record voice message';
+  const sendLatest = useRef(null);
+  sendLatest.current = send;
+  function switchMode(next) {
+    if (next === 'agent' && !showAgent) agent.openHome();
+    setChatMenuId(null);
+    setMode(next);
+  }
   const notify = useCallback((message) => setToast(message), []);
   const requestProvider = (provider) => account ? { providerId: provider.id } : { provider };
   async function connectionFetch(path, options) {
@@ -200,6 +277,38 @@ export default function App({ account: session = null, onSignOut }) {
       headers: { ...options.headers, 'X-Hydroxide-Account': account.username },
     });
   }
+  function finishVoice(sendAfter) {
+    voice.finish(async (blob, signal) => {
+      const descriptor = { format: voiceConnection.format, endpoint: voiceConnection.endpoint };
+      if (voiceFormat(descriptor.format)?.wav) blob = await voiceWav(blob);
+      if (account) await cloud.flush();
+      if (signal.aborted) throw signal.reason;
+      const body = new FormData();
+      body.set('audio', blob, 'recording');
+      body.set('connection', JSON.stringify(account ? descriptor : voiceConnection));
+      const response = await connectionFetch('/api/transcriptions', { method: 'POST', body, signal });
+      const result = await response.json().catch(() => null);
+      if (!response.ok || typeof result?.text !== 'string' || !result.text.trim())
+        throw new Error(result?.error || 'Could not transcribe the recording. Try again.');
+      return result.text;
+    }, (text) => {
+      const draftText = latestWorkspace.current.draft.trimEnd();
+      const content = [draftText, text].filter(Boolean).join('\n').slice(0, 100000);
+      setDraft(content);
+      if (sendAfter) sendLatest.current(undefined, content);
+      else requestAnimationFrame(() => composer.current?.focus());
+    });
+  }
+  function submitComposer(event) {
+    if (showAgent) return agent.submit(event);
+    event?.preventDefault();
+    if (composerBusy) return;
+    const phase = voice.active.current?.phase;
+    if (['opening', 'transcribing'].includes(phase)) return;
+    if (['recording', 'ready', 'retry'].includes(phase)) return finishVoice(true);
+    if (phase === 'failed') voice.cancel();
+    send();
+  }
   const askBackupPassword = () => new Promise((resolve) => {
     if (passwordRequest.current) return resolve(null);
     passwordRequest.current = resolve;
@@ -208,8 +317,8 @@ export default function App({ account: session = null, onSignOut }) {
 
   async function signOut() {
     try {
-      if (chatJobs.current.current.size || imageJobs.current.current.size || importLock.current)
-        throw new Error('Stop your running tasks or import before signing out.');
+      if (chatJobs.current.current.size || imageJobs.current.current.size || imageTask.current || importLock.current)
+        throw new Error('Wait for running tasks to finish before signing out.');
       await cloud.flush();
       await accounts.request('logout', { method: 'POST', username: account.username });
       onSignOut();
@@ -219,9 +328,15 @@ export default function App({ account: session = null, onSignOut }) {
     }
   }
 
-  function saveCredential({ providerId, baseUrl, headerId, searchId }, value, clear) {
+  function saveCredential({ providerId, baseUrl, headerId, searchId, voice: voiceTarget }, value, clear) {
     return cloud.commit((current) => {
       const patch = { apiKey: value, clearApiKey: clear };
+      if (voiceTarget) {
+        const voice = current.settings.voice;
+        if (voice?.format !== voiceTarget.format || voice.endpoint !== voiceTarget.endpoint)
+          throw new Error('The transcription connection changed. Check it and save the credential again.');
+        return { ...current, settings: { ...current.settings, voice: { ...voice, ...patch } } };
+      }
       if (searchId) return { ...current, settings: {
         ...current.settings, [searchId]: patch,
       } };
@@ -321,8 +436,17 @@ export default function App({ account: session = null, onSignOut }) {
     setSidebarOpen(!sidebarOverlay);
   }, [sidebarOverlay]);
   useEffect(() => {
-    document.title = activeChat ? `${activeChat.title} · Hydroxide Chat` : 'Hydroxide Chat';
-  }, [activeChat?.title]);
+    const controller = new AbortController();
+    fetch('/api/health', { signal: controller.signal })
+      .then((response) => response.ok && response.json())
+      .then((health) => { if (!controller.signal.aborted) setAgentCapabilities(health || null); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [account]);
+  useEffect(() => {
+    const title = showAgent ? 'Hydroxide Agent' : 'Hydroxide Chat';
+    document.title = visibleChatTitle ? `${visibleChatTitle} · ${title}` : title;
+  }, [visibleChatTitle, showAgent]);
   useEffect(() => {
     if (!sidebarModal) return;
     const trigger = document.activeElement;
@@ -334,6 +458,7 @@ export default function App({ account: session = null, onSignOut }) {
     if (!panel.contains(trigger)) focusable()[0]?.focus({ preventScroll: true });
     const trap = (event) => {
       if (event.key === 'Escape') {
+        if (event.defaultPrevented || document.querySelector('dialog[open], [data-radix-popper-content-wrapper]')) return;
         event.preventDefault();
         setSidebarOpen(false);
       }
@@ -385,26 +510,29 @@ export default function App({ account: session = null, onSignOut }) {
       element.style.height = 'auto';
       element.style.height = `${Math.min(element.scrollHeight, 180)}px`;
     }
-  }, [draft]);
+  }, [visibleDraft]);
   useLayoutEffect(() => {
     const start = composerStart.current;
     composerStart.current = null;
     const dock = composerDock.current;
     const shell = composerShell.current;
-    if (!start || start.chatId !== currentChatId || !motionEnabled || !dock || !shell) return;
+    if (!start || !motionEnabled || !dock || !shell) return;
+    if (showAgent ? !start.agent || !hasConversation : start.agent || start.chatId !== currentChatId) return;
 
     // The dock already occupies its chat position. Animate from the previous visual position.
     const offset = start.top - shell.getBoundingClientRect().top;
     const animation = dock.animate(
       [{ transform: `translateY(${offset}px)` }, { transform: 'translateY(0)' }],
       {
+        id: 'composer-slide',
         duration: 250,
         easing: getComputedStyle(dock).getPropertyValue('--ease-in-out').trim(),
       },
     );
     return () => animation.cancel();
-  }, [currentChatId, motionEnabled]);
+  }, [currentChatId, hasConversation, motionEnabled, showAgent]);
   useEffect(() => {
+    if (showAgent) return;
     if (
       activeChat &&
       nearBottom.current &&
@@ -416,7 +544,7 @@ export default function App({ account: session = null, onSignOut }) {
     } else if (generation || imageGeneration) {
       setShowNewResponse(true);
     }
-  }, [activeChat?.messages, status, imageGeneration, generation]);
+  }, [activeChat?.messages, status, imageGeneration, generation, showAgent]);
   useEffect(() => {
     if (!generation && !imageGeneration) setShowNewResponse(false);
   }, [generation, imageGeneration]);
@@ -427,9 +555,9 @@ export default function App({ account: session = null, onSignOut }) {
   useEffect(() => {
     nearBottom.current = true;
     if (conversation.current)
-      conversation.current.scrollTop = currentChatId ? conversation.current.scrollHeight : 0;
-    if (currentChatId && !generation) main.current?.focus({ preventScroll: true });
-  }, [currentChatId]);
+      conversation.current.scrollTop = visibleChatId ? conversation.current.scrollHeight : 0;
+    if (visibleChatId && !composerBusy && !sidebarModal) main.current?.focus({ preventScroll: true });
+  }, [visibleChatId, showAgent]);
   useEffect(() => {
     const keydown = (event) => {
       if (document.querySelector('dialog[open]')) return;
@@ -440,27 +568,67 @@ export default function App({ account: session = null, onSignOut }) {
       }
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'o') {
         event.preventDefault();
-        setWorkspace((w) => ({ ...w, currentChatId: null }));
-        setDraft('');
-        setWebEnabled(null);
-        if (sidebarOverlay) setSidebarOpen(false);
-        composer.current?.focus();
+        newChat();
       }
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [sidebarOverlay]);
-  useEffect(() => {
-    if (rename && renameDialog.current && !renameDialog.current.open)
-      renameDialog.current.showModal();
-  }, [rename]);
+  }, [sidebarOverlay, showAgent, agent.working]);
   function newChat() {
-    setWorkspace((w) => ({ ...w, currentChatId: null }));
-    setDraft('');
-    setWebEnabled(null);
+    if (showAgent) {
+      if (agent.working) return;
+      agent.selectSession(null);
+    } else {
+      voice.cancel();
+      resetImageDraft();
+      setWorkspace((w) => ({ ...w, currentChatId: null }));
+      setDraft('');
+      setWebEnabled(null);
+    }
     setSearch('');
     if (sidebarOverlay) setSidebarOpen(false);
     requestAnimationFrame(() => composer.current?.focus());
+  }
+  function resetImageDraft() {
+    imageTask.current = null;
+    setImageDraft([]);
+    setImageTaskStatus('');
+    setImageFeedback('');
+  }
+  async function attachImages(files) {
+    if (showAgent || composerBusy || imageTask.current || !files.length) return;
+    const remaining = MAX_CHAT_IMAGES_PER_MESSAGE - imageDraft.length;
+    if (!remaining) {
+      setImageFeedback(`You can attach up to ${MAX_CHAT_IMAGES_PER_MESSAGE} images per message.`);
+      return;
+    }
+    const task = {};
+    imageTask.current = task;
+    setImageTaskStatus('Preparing images…');
+    setImageFeedback('');
+    const prepared = [];
+    let feedback = files.length > remaining
+      ? `You can attach up to ${MAX_CHAT_IMAGES_PER_MESSAGE} images per message.`
+      : '';
+    try {
+      for (const file of files.slice(0, remaining)) {
+        if (imageTask.current !== task) return;
+        try {
+          prepared.push(await prepareChatImage(file));
+        } catch (error) {
+          feedback = error.message;
+        }
+      }
+      if (imageTask.current === task) {
+        setImageDraft((draft) => [...draft, ...prepared]);
+        setImageFeedback(feedback);
+      }
+    } finally {
+      if (imageTask.current === task) {
+        imageTask.current = null;
+        setImageTaskStatus('');
+      }
+    }
   }
   function patchMessage(chatId, messageId, patch) {
     setWorkspace((w) => ({
@@ -633,7 +801,7 @@ export default function App({ account: session = null, onSignOut }) {
       imageJobs.finish(chatId, messageId);
     }
   }
-  async function runChat(chatId, history, assistant) {
+  async function runChat(chatId, history, assistant, freshImages) {
     const requestController = chatJobs.start(chatId, assistant.id, 'Thinking…');
     if (!requestController) return;
     setCompletionStatus('');
@@ -642,6 +810,7 @@ export default function App({ account: session = null, onSignOut }) {
     let reader;
     try {
       if (account) await cloud.flush();
+      const attachedImages = await loadConversationImages(history, images.getImage, freshImages);
       const response = await connectionFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -649,11 +818,12 @@ export default function App({ account: session = null, onSignOut }) {
         body: JSON.stringify({
           ...requestProvider(selectedProvider),
           model: model.id,
-          messages: conversationMessages(history),
+          messages: conversationMessages(history, attachedImages),
           imagesEnabled: settings.imageRequests !== false,
-          systemPrompt: settings.systemPrompt,
+          systemPromptMode: settings.systemPromptMode,
+          ...(!['default', 'off'].includes(settings.systemPromptMode) && { systemPrompt: settings.systemPrompt }),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          temperature: settings.temperature,
+          ...(settings.temperatureEnabled !== false && { temperature: settings.temperature }),
           ...(account && cloud.live.preferences.generation && { activity: { chatId, messageId: assistant.id } }),
           web: {
             enabled: webEnabled,
@@ -719,6 +889,7 @@ export default function App({ account: session = null, onSignOut }) {
             ...requestProvider(selectedProvider),
             model: model.id,
             messages: conversationMessages(history),
+            systemPromptMode: settings.systemPromptMode,
           }),
         })
           .then((r) => r.json())
@@ -753,10 +924,10 @@ export default function App({ account: session = null, onSignOut }) {
         composer.current?.focus();
     }
   }
-  function send(event) {
+  async function send(event, content = latestWorkspace.current.draft) {
     event?.preventDefault();
-    if (generation || chatJobs.current.current.has(currentChatId) || importLock.current) return;
-    if (!draft?.trim()) {
+    if (generation || chatJobs.current.current.has(currentChatId) || imageTask.current || importLock.current) return;
+    if (!content?.trim() && !imageDraft.length) {
       notify('Write a message to start the conversation.');
       composer.current?.focus();
       return;
@@ -766,7 +937,34 @@ export default function App({ account: session = null, onSignOut }) {
       notify('Connect a provider and enable a model to start chatting.');
       return;
     }
-    const user = { id: crypto.randomUUID(), role: 'user', content: draft.trim() };
+    setImageFeedback('');
+    if (imageDraft.length) {
+      const task = {};
+      imageTask.current = task;
+      setImageTaskStatus('Saving attachments…');
+      try {
+        await images.putImages(imageDraft);
+        if (imageTask.current !== task || latestWorkspace.current.currentChatId !== currentChatId) {
+          await images.deleteImages(imageDraft.map((image) => image.id)).catch(() => {});
+          return;
+        }
+      } catch (error) {
+        if (imageTask.current === task)
+          setImageFeedback(error.message || 'Could not save the attached images.');
+        return;
+      } finally {
+        if (imageTask.current === task) {
+          imageTask.current = null;
+          setImageTaskStatus('');
+        }
+      }
+    }
+    const user = {
+      id: crypto.randomUUID(),
+      role: 'user',
+      content: content?.trim() || '',
+      ...(imageDraft.length && { attachments: imageDraft.map(({ id, name }) => ({ id, name })) }),
+    };
     const assistant = {
       id: crypto.randomUUID(),
       role: 'assistant',
@@ -778,11 +976,12 @@ export default function App({ account: session = null, onSignOut }) {
     const chatId = activeChat?.id || crypto.randomUUID();
     captureComposerPosition(chatId);
     freshMessages.current.add(user.id).add(assistant.id);
-    const history = [...(activeChat?.messages || []), user];
+    const chat = latestWorkspace.current.chats.find((entry) => entry.id === chatId);
+    const history = [...(chat?.messages || []), user];
     setWorkspace((w) => ({
       ...w,
       currentChatId: chatId,
-      chats: activeChat
+      chats: chat
         ? w.chats.map((c) =>
             c.id === chatId
               ? { ...c, messages: [...history, assistant], updatedAt: Date.now() }
@@ -791,7 +990,7 @@ export default function App({ account: session = null, onSignOut }) {
         : [
             {
               id: chatId,
-              title: localTitle(user.content),
+              title: localTitle(user.content || user.attachments?.[0].name || ''),
               createdAt: Date.now(),
               updatedAt: Date.now(),
               messages: [user, assistant],
@@ -800,10 +999,11 @@ export default function App({ account: session = null, onSignOut }) {
           ],
     }));
     setDraft('');
-    runChat(chatId, history, assistant);
+    setImageDraft([]);
+    runChat(chatId, history, assistant, imageDraft);
   }
   function regenerate() {
-    if (generation || !activeChat || chatJobs.current.current.has(activeChat.id) || importLock.current) return;
+    if (generation || !activeChat || chatJobs.current.current.has(activeChat.id) || imageTask.current || importLock.current) return;
     if (!model) {
       showSettings();
       return;
@@ -828,7 +1028,7 @@ export default function App({ account: session = null, onSignOut }) {
     }));
     runChat(activeChat.id, history, assistant);
   }
-  async function exportBackup(category = 'all', includeCredentials = false) {
+  async function exportBackup(category = 'all') {
     try {
       let current = latestWorkspace.current;
       let credentials;
@@ -841,7 +1041,7 @@ export default function App({ account: session = null, onSignOut }) {
         category === 'providers' || category === 'preferences'
           ? []
           : await images.exportImages(current.chats);
-      const options = { includeCredentials: !account && includeCredentials };
+      const options = { includeCredentials: !account };
       let content =
         category === 'all'
           ? serializeBackup(current, media, options)
@@ -858,11 +1058,8 @@ export default function App({ account: session = null, onSignOut }) {
       notify(error.message || 'Could not export this workspace.');
     }
   }
-  async function importAll(event, requestedCategory = 'all') {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    if (chatJobs.current.current.size || imageJobs.current.current.size || importLock.current) {
+  async function importBackup(file) {
+    if (chatJobs.current.current.size || imageJobs.current.current.size || imageTask.current || importLock.current) {
       notify('Stop your running tasks before importing a workspace.');
       return;
     }
@@ -872,11 +1069,9 @@ export default function App({ account: session = null, onSignOut }) {
       if (file.size > 250 * 1024 * 1024)
         throw new Error('This backup is too large. Maximum size is 250 MB.');
       const data = JSON.parse(await file.text());
-      if (!account && (data.credentials || backupHasPlaintextCredentials(data)))
-        throw new Error('Choose a workspace backup that was exported with credentials omitted.');
-      const category = data.category || 'all';
-      if (category !== requestedCategory)
-        throw new Error(`Choose “${category}” in Data & backups to import this file.`);
+      if (!account && data?.credentials)
+        throw new Error('Restore encrypted credentials on the Hydroxide server and account that exported them.');
+      const category = data?.category ?? 'all';
       const before = account ? await cloud.flush() : null;
       const current = before?.workspace || latestWorkspace.current;
       const scoped = category === 'all' ? null : validateCategoryBackup(data, current);
@@ -889,14 +1084,18 @@ export default function App({ account: session = null, onSignOut }) {
         const currentKey = current.settings[id]?.apiKey;
         return current.settings[id]?.hasApiKey || (currentKey && currentKey !== next.settings[id]?.apiKey);
       });
-      if (current.chats.length || current.settings.providers.length || replacesSearchKey) {
+      if (current.chats.length || current.settings.providers.length || replacesSearchKey || current.settings.voice?.format) {
         const confirmation =
           category === 'all'
             ? `Replace this workspace with ${next.chats.length} chats and ${next.settings.providers.length} providers from the backup? Export your current workspace first if you want to keep it.`
             : category === 'providers'
               ? 'Replace providers and any included API keys with the values in this backup?'
               : `Replace the ${category} in this workspace with the backup?`;
-        if (!window.confirm(confirmation)) return;
+        if (!await confirmAction({
+          title: 'Replace workspace data?',
+          description: confirmation,
+          action: 'Replace data',
+        })) return;
       }
       const imported = media.map((image) => ({ ...image, id: crypto.randomUUID() }));
       const remap = new Map(media.map((image, index) => [image.id, imported[index].id]));
@@ -911,8 +1110,8 @@ export default function App({ account: session = null, onSignOut }) {
       const legacyBackup = data.credentials?.version === 1;
       const password = legacyBackup ? await askBackupPassword() : undefined;
       if (legacyBackup && !password) return;
-      await images.putImages(imported);
       try {
+        await images.putImages(imported);
         if (account) await cloud.restoreWorkspace(next, before, { category, password, credentials: data.credentials });
         else {
           saveWorkspace(next);
@@ -943,31 +1142,35 @@ export default function App({ account: session = null, onSignOut }) {
       setImportingWorkspace(false);
     }
   }
-  function deleteChat(chat) {
+  async function deleteChat(chat) {
     if (chatJobs.jobs.has(chat.id) || imageJobs.jobs.has(chat.id) ||
         remoteJob(chat.id, 'chat') || remoteJob(chat.id, 'image')) {
       notify('Stop this response before deleting the conversation.');
       return;
     }
-    if (
-      !window.confirm(`Delete “${chat.title}”? This removes it from ${account ? 'your account' : 'this device'}.`)
-    )
-      return;
+    if (!await confirmAction({
+      title: 'Delete conversation?',
+      description: `“${chat.title}” will be removed from ${account ? 'your account' : 'this device'}.`,
+      action: 'Delete conversation',
+    })) return;
     setWorkspace((w) => ({
       ...w,
       chats: w.chats.filter((c) => c.id !== chat.id),
       currentChatId: w.currentChatId === chat.id ? null : w.currentChatId,
     }));
-    const keep = new Set(imageIds(chats.filter((item) => item.id !== chat.id)));
+    const keep = new Set(imageIds(latestWorkspace.current.chats));
     images.deleteImages(imageIds([chat]).filter((id) => !keep.has(id))).catch(() => {});
     notify('Conversation deleted.');
   }
-  function deleteAllChats() {
-    const current = latestWorkspace.current;
-    if (importLock.current || !current.chats.length) return;
-    if (!window.confirm(`Delete all chats and their generated images from ${account ? 'your account' : 'this browser'}?`)) return;
-    if (!window.confirm('Permanently delete all chats? This cannot be undone.')) return;
+  async function deleteAllChats() {
+    if (importLock.current || !latestWorkspace.current.chats.length) return;
+    if (!await confirmAction({
+      title: 'Delete all chats?',
+      description: `All chats and their images will be removed from ${account ? 'your account' : 'this browser'}.`,
+      action: 'Delete all chats',
+    })) return;
 
+    const current = latestWorkspace.current;
     const next = { ...current, chats: [], currentChatId: null, draft: '', webEnabled: null };
     try {
       if (!account) saveWorkspace(next);
@@ -978,13 +1181,14 @@ export default function App({ account: session = null, onSignOut }) {
 
     chatJobs.abortAll();
     imageJobs.abortAll();
+    resetImageDraft();
     setWorkspace(next);
     setSearch('');
     setRename(null);
     setCompletionStatus('');
     notify('All chats deleted.');
     images.deleteImages(imageIds(current.chats)).catch(() => {
-      notify('All chats were deleted, but some generated images could not be removed from browser storage.');
+      notify('All chats were deleted, but some images could not be removed from browser storage.');
     });
   }
   const filteredChats = [...chats]
@@ -994,6 +1198,10 @@ export default function App({ account: session = null, onSignOut }) {
         .toLowerCase()
         .includes(search.toLowerCase()),
     );
+  const conversations = showAgent
+    ? agent.sessions.filter((item) => item.title.toLowerCase().includes(search.toLowerCase()))
+    : filteredChats;
+  const conversationCount = showAgent ? agent.sessions.length : chats.length;
 
   return (
     <div
@@ -1011,7 +1219,7 @@ export default function App({ account: session = null, onSignOut }) {
       <aside
         ref={sidebar}
         className="sidebar"
-        aria-label="Chat history"
+        aria-label={showAgent ? 'Agent history' : 'Chat history'}
         inert={!sidebarOpen || undefined}
         role={sidebarModal ? 'dialog' : undefined}
         aria-modal={sidebarModal || undefined}
@@ -1020,9 +1228,10 @@ export default function App({ account: session = null, onSignOut }) {
           <button onClick={newChat} className="brand" aria-label="Hydroxide home">
             <span className="brand-mark sidebar-mark" aria-hidden="true" />
             <span>
-              hydroxide<span className="brand-chat">chat</span>
+              hydroxide{!agentEnabled && <span className="brand-chat">chat</span>}
             </span>
           </button>
+          {agentEnabled && <WorkspaceMode value={mode} onChange={switchMode} />}
           <button
             className="icon-button collapse-sidebar"
             onClick={() => setSidebarOpen(false)}
@@ -1031,7 +1240,7 @@ export default function App({ account: session = null, onSignOut }) {
             {sidebarOverlay ? <X size={20} /> : <SidebarSimple size={19} />}
           </button>
         </div>
-        <button className="new-chat" onClick={newChat}>
+        <button className="new-chat" onClick={newChat} disabled={showAgent && agent.working}>
           <Plus size={18} />
           <span>New conversation</span>
           <kbd>{modifierKey} Shift O</kbd>
@@ -1067,25 +1276,31 @@ export default function App({ account: session = null, onSignOut }) {
           </div>
         )}
         <div className="history-label">
-          Your conversations <span>{chats.length ? chats.length : ''}</span>
+          Your conversations <span>{conversationCount || ''}</span>
         </div>
         <nav className="chat-list" aria-label="Saved conversations">
-          {filteredChats.map((chat) => (
-            <div key={chat.id} className={`chat-row ${chat.id === currentChatId ? 'active' : ''}`}>
+          {conversations.map((chat) => (
+            <div key={chat.id} className={`chat-row ${chat.id === visibleChatId ? 'active' : ''}`}>
               <button
                 className="chat-link"
-                aria-current={chat.id === currentChatId ? 'page' : undefined}
+                aria-current={chat.id === visibleChatId ? 'page' : undefined}
                 title={chat.title}
+                disabled={showAgent && agent.working}
                 onClick={() => {
-                  setWorkspace((w) => ({ ...w, currentChatId: chat.id }));
-                  setDraft('');
+                  if (showAgent) agent.selectSession(chat.id);
+                  else {
+                    setWorkspace((w) => ({ ...w, currentChatId: chat.id }));
+                    setDraft('');
+                  }
                   if (sidebarOverlay) setSidebarOpen(false);
                 }}
               >
                 <ChatCircle size={17} />
                 <span>{chat.title}</span>
-                {(chatJobs.jobs.has(chat.id) || imageJobs.jobs.has(chat.id) ||
-                  remoteJob(chat.id, 'chat') || remoteJob(chat.id, 'image')) && (
+                {(showAgent
+                  ? chat.busy || (agent.busy && chat.id === visibleChatId)
+                  : chatJobs.jobs.has(chat.id) || imageJobs.jobs.has(chat.id) ||
+                    remoteJob(chat.id, 'chat') || remoteJob(chat.id, 'image')) && (
                   <span className="chat-working" role="img" aria-label="Generating" />
                 )}
               </button>
@@ -1114,12 +1329,12 @@ export default function App({ account: session = null, onSignOut }) {
                 <DropdownMenu.Portal>
                   <DropdownMenu.Content className="context-menu" sideOffset={4} align="start">
                     <DropdownMenu.Item
-                      onSelect={() => setRename({ id: chat.id, title: chat.title })}
+                      onSelect={() => setRename({ id: chat.id, title: chat.title, agent: showAgent })}
                     >
                       <PencilSimple size={16} />
                       Rename
                     </DropdownMenu.Item>
-                    <DropdownMenu.Item
+                    {!showAgent && <DropdownMenu.Item
                       onSelect={() =>
                         download(
                           conversationMarkdown(chat),
@@ -1130,9 +1345,9 @@ export default function App({ account: session = null, onSignOut }) {
                     >
                       <DownloadSimple size={16} />
                       Export conversation
-                    </DropdownMenu.Item>
+                    </DropdownMenu.Item>}
                     <DropdownMenu.Separator />
-                    <DropdownMenu.Item className="danger" onSelect={() => deleteChat(chat)}>
+                    <DropdownMenu.Item className="danger" onSelect={() => showAgent ? agent.deleteSession(chat) : deleteChat(chat)}>
                       <Trash size={16} />
                       Delete
                     </DropdownMenu.Item>
@@ -1141,10 +1356,12 @@ export default function App({ account: session = null, onSignOut }) {
               </DropdownMenu.Root>
             </div>
           ))}
-          {!filteredChats.length && (
+          {!conversations.length && (
             <div className="history-empty">
               <ChatCircle size={25} weight="thin" />
-              <p>{search ? 'No conversations found.' : 'No conversations yet.'}</p>
+              <p role={showAgent && agent.loading ? 'status' : undefined}>
+                {showAgent && agent.loading ? 'Opening workspace…' : search ? 'No conversations found.' : 'No conversations yet.'}
+              </p>
             </div>
           )}
         </nav>
@@ -1156,19 +1373,19 @@ export default function App({ account: session = null, onSignOut }) {
           </button>
         )}
         <div className="sidebar-bottom">
-          <button className="sidebar-settings" onClick={() => showSettings()}>
+          <button className="sidebar-settings" onClick={() => showSettings('overview')}>
             <GearSix size={18} />
             <span>Settings & connections</span>
             <CaretRight size={14} />
           </button>
-          <div className="workspace-profile">
-            <span className="profile-avatar">Y</span>
+          {showAgent ? <AgentProjectMenu agent={agent} /> : <div className="workspace-profile">
+            <span className="profile-avatar" aria-hidden="true">{account ? account.username[0].toUpperCase() : 'Y'}</span>
             <span>
-              <strong>Your workspace</strong>
+              <strong>{account?.username ?? 'Your workspace'}</strong>
               <small>{account ? 'Saved to your account' : 'Stored on this device'}</small>
             </span>
             <ShieldCheck size={16} />
-          </div>
+          </div>}
         </div>
       </aside>
 
@@ -1176,11 +1393,17 @@ export default function App({ account: session = null, onSignOut }) {
         ref={main}
         id="workspace-content"
         tabIndex={-1}
-        aria-label={activeChat?.title}
-        className={`main-workspace ${activeChat ? '' : 'is-empty'}`}
+        aria-label={visibleChatTitle}
+        className={`main-workspace ${hasConversation ? '' : 'is-empty'}`}
         inert={sidebarModal || undefined}
       >
-        {(activeChat && generation?.chatId === activeChat.id) && settings.effects !== false && (
+        {showAgent && motionEnabled && !sidebarModal && (
+          <>
+            <AgentDotField launch={agentLaunch} active={agentRunning} waiting={agentWaiting} />
+            <AgentLaunch launch={agentLaunch} />
+          </>
+        )}
+        {!showAgent && activeChat && generation?.chatId === activeChat.id && settings.effects !== false && (
           <div className="workspace-flow flow-active" aria-hidden="true">
             <FlowField active />
           </div>
@@ -1199,17 +1422,21 @@ export default function App({ account: session = null, onSignOut }) {
             )}
             <ModelPicker
               providers={settings.providers}
-              selected={selectedModel}
+              selected={showAgent ? agent.model && { modelId: agent.model.id, providerId: agent.model.provider.id } : selectedModel}
               onSelect={(value) => {
+                if (showAgent) return agent.selectModel(value);
                 cloud?.live.selectModel(value);
                 setWorkspace((w) => ({ ...w, selectedModel: value }));
               }}
               onSettings={() => showSettings()}
-              disabled={Boolean(generation) || importingWorkspace}
+              disabled={composerBusy}
             />
           </div>
           <div className="topbar-right">
-            {activeChat && <ChatCosts costs={activeChat.costs} provider={selectedProvider} />}
+            {showAgent ? agent.route && (
+              <button className="icon-button" type="button" onClick={() => agent.setDialog('changes')}
+                aria-label="View session changes" title="View session changes"><GitDiff size={19} /></button>
+            ) : activeChat && <ChatCosts costs={activeChat.costs} provider={selectedProvider} />}
             {compact && (
               <button
                 className="icon-button"
@@ -1224,14 +1451,16 @@ export default function App({ account: session = null, onSignOut }) {
         </header>
         <div
           ref={conversation}
-          className="conversation-scroll"
-          hidden={!activeChat}
+          className={`conversation-scroll${showAgent ? ' agent-conversation' : ''}`}
+          hidden={!hasConversation}
           onScroll={(e) => {
             const el = e.currentTarget;
             nearBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 130;
           }}
         >
-          {activeChat && (
+          {showAgent ? hasConversation && (
+            <div className="conversation-content"><AgentTranscript agent={agent} effects={motionEnabled} onToast={notify} /></div>
+          ) : activeChat && (
             <>
               <button
                 className="new-response-button"
@@ -1262,6 +1491,7 @@ export default function App({ account: session = null, onSignOut }) {
                     isLast={i === activeChat.messages.length - 1}
                     onRetry={regenerate}
                     onToast={notify}
+                    readImage={images.getImage}
                   >
                     {message.imageRequest && (
                       <Suspense
@@ -1301,38 +1531,129 @@ export default function App({ account: session = null, onSignOut }) {
           )}
         </div>
         <div className="composer-dock" ref={composerDock}>
-          {!activeChat && (
+          {!hasConversation && (
             <div className="welcome-brand">
               <span className="brand-mark welcome-mark" aria-hidden="true" />
-              <h1>hydroxide</h1>
+              <h1 aria-label={`hydroxide ${mode}`}>
+                hydroxide{' '}{agentEnabled ? <WorkspaceMode value={mode} onChange={switchMode} wordmark /> : 'chat'}
+              </h1>
+            </div>
+          )}
+          {showFullAccessWarning && (
+            <div className="agent-access-warning" id="agent-access-warning" role="note">
+              <Warning size={24} />
+              <div>
+                <strong>Full Access</strong>
+                <span>Outside a workspace, the agent can run commands and change files anywhere your account has access.</span>
+              </div>
+              {agent.canAddWorkspace && <button type="button" className="secondary-button" onClick={() => agent.setDialog('project')}>Open a workspace</button>}
+            </div>
+          )}
+          {showAgent && account && !agentDevices.ready && (
+            <div className="agent-remote-note">
+              <span>{agentDevices.active ? 'This computer is offline.' : 'Connect a computer to run Agent tasks.'}</span>
+              <button type="button" className="secondary-button" onClick={() => showSettings('agent')}>Manage devices</button>
+            </div>
+          )}
+          {showAgent && account && agentDevices.ready && !agent.ready && !agent.allowFullAccess && (
+            <div className="agent-remote-note">
+              <span>Open a workspace on the selected computer to start a task.</span>
+              {agent.canAddWorkspace && <button type="button" className="secondary-button" onClick={() => agent.setDialog('project')}>Open a workspace</button>}
             </div>
           )}
           <div
             ref={composerShell}
-            className={`composer-shell ${generation ? 'is-generating' : ''} ${draft ? 'has-draft' : ''}`}
+            className={`composer-shell ${(showAgent ? agentRunning : generation) ? 'is-generating' : ''} ${visibleDraft ? 'has-draft' : ''}`}
           >
-            <form className="composer" onSubmit={send}>
+            <form className="composer" onSubmit={submitComposer} onKeyDown={(event) => {
+              if (!showAgent && event.key === 'Escape' && voice.active.current) {
+                event.preventDefault();
+                voice.cancel();
+              }
+            }}>
+              {!showAgent && <VoiceCapture voice={voice} />}
+              {!showAgent && (
+                <>
+                  <input
+                    ref={imagePicker}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    aria-label="Choose images"
+                    hidden
+                    onChange={(event) => {
+                      const input = event.currentTarget;
+                      attachImages(Array.from(input.files)).finally(() => { input.value = ''; });
+                    }}
+                  />
+                  {imageDraft.length > 0 && (
+                    <ul className="composer-attachments" aria-label="Images attached to draft">
+                      {imageDraft.map((image) => (
+                        <li key={image.id}>
+                          <img src={image.dataUrl} alt={image.name} title={image.name} />
+                          <button
+                            type="button"
+                            aria-label={`Remove ${image.name}`}
+                            title={`Remove ${image.name}`}
+                            disabled={composerBusy}
+                            onClick={() => {
+                              setImageDraft((draft) => draft.filter(({ id }) => id !== image.id));
+                              composer.current?.focus();
+                            }}
+                          >
+                            <X size={13} weight="bold" aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {imageTaskStatus && <p className="composer-attachment-status" role="status">{imageTaskStatus}</p>}
+                  {imageFeedback && <p className="composer-attachment-error" role="alert">{imageFeedback}</p>}
+                </>
+              )}
               <textarea
                 ref={composer}
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
+                value={visibleDraft}
+                onChange={(e) => (showAgent ? agent.setDraft : setDraft)(e.target.value)}
+                onPaste={showAgent ? undefined : (event) => {
+                  const files = Array.from(event.clipboardData.files).filter((file) => file.type.startsWith('image/'));
+                  if (!files.length) return;
+                  if (!event.clipboardData.getData('text/plain')) event.preventDefault();
+                  attachImages(files);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
-                    send();
+                    submitComposer();
                   }
                 }}
                 placeholder="Write a message"
                 aria-label="Message"
                 name="message"
                 autoComplete="off"
-                aria-describedby="composer-help"
+                aria-describedby={showFullAccessWarning ? 'agent-access-warning composer-help' : 'composer-help'}
                 rows={1}
-                disabled={Boolean(generation) || importingWorkspace}
-                maxLength={100000}
+                hidden={!showAgent && !visibleDraft && (voiceWaiting || voiceCaptured)}
+                disabled={composerBusy}
+                maxLength={showAgent ? 60000 : 100000}
               />
               <div className="composer-toolbar">
                 <div className="composer-tools">
+                  {!showAgent && (
+                    <button
+                      type="button"
+                      className="web-button composer-attach"
+                      aria-label="Attach images"
+                      title="Attach images"
+                      disabled={composerBusy}
+                      onClick={() => imagePicker.current?.click()}
+                    >
+                      <Paperclip size={18} aria-hidden="true" />
+                    </button>
+                  )}
+                  {showAgent && <ChoiceMenu className="web-button agent-approval-trigger" label="Approval mode"
+                    icon={ShieldCheck} value={agent.mode} options={approvalOptions} onChange={agent.changeMode}
+                    disabled={composerBusy} />}
                   <button
                     type="button"
                     className={`web-button ${webEnabled ? 'enabled' : ''}`}
@@ -1346,45 +1667,67 @@ export default function App({ account: session = null, onSignOut }) {
                         notify(`Add your ${searchProviderName} API key to enable web search.`);
                       } else setWebEnabled(true);
                     }}
-                    disabled={Boolean(generation) || importingWorkspace}
+                    disabled={composerBusy}
                   >
                     <Globe size={17} />
                     <span>Web search</span>
                     {webEnabled && <Check size={12} />}
                   </button>
+                  {showAgent && account && <AgentDevicePicker connection={agentDevices} />}
                   <span className="composer-tool-divider" />
-                  {model && (
+                  {composerModel && (
                     <span className="composer-model-label">
-                      <ModelIcon icon={model.icon || selectedProvider.icon} size={13} />
-                      {model.name}
+                      <ModelIcon icon={composerModel.icon || (showAgent ? agent.model.provider.icon : selectedProvider.icon)} size={13} />
+                      {composerModel.name}
                     </span>
                   )}
                 </div>
-                {localGeneration ? (
-                  <button
-                    className="send-button stop-button"
-                    type="button"
-                    onClick={() => localGeneration.controller.abort()}
-                    aria-label="Stop generating"
-                  >
-                    <Stop size={16} weight="fill" />
-                  </button>
-                ) : (
-                  <button
-                    className="send-button"
-                    type="submit"
-                    disabled={Boolean(generation) || importingWorkspace}
-                    aria-label="Send message"
-                  >
-                    <ArrowUp size={21} weight="bold" />
-                  </button>
-                )}
+                <div className="composer-actions">
+                  {!showAgent && (
+                    <button className="composer-mic" type="button"
+                      data-active={voiceCaptured}
+                      aria-label={micLabel}
+                      title={micLabel}
+                      disabled={composerBusy || voiceWaiting}
+                      onClick={() => {
+                        if (voiceCaptured) return finishVoice(false);
+                        if (!voiceReady(voiceConnection)) return showSettings('voice');
+                        voice.cancel();
+                        voice.start();
+                      }}>
+                      {voice.phase === 'recording' ? <Stop size={17} weight="fill" /> : <Microphone size={21} />}
+                    </button>
+                  )}
+                  {(showAgent ? agent.busy : localGeneration) ? (
+                    <button
+                      className="send-button stop-button"
+                      type="button"
+                      onClick={() => showAgent ? agent.runAction(agent.route + '/stop') : localGeneration.controller.abort()}
+                      disabled={showAgent && agent.working}
+                      aria-label="Stop generating"
+                    >
+                      <Stop size={16} weight="fill" />
+                    </button>
+                  ) : (
+                    <button
+                      className="send-button"
+                      type="submit"
+                      disabled={composerBusy || (!showAgent && voiceWaiting)}
+                      aria-label={!showAgent && voiceCaptured ? 'Send voice message' : 'Send message'}
+                    >
+                      <ArrowUp size={21} weight="bold" />
+                    </button>
+                  )}
+                </div>
               </div>
             </form>
           </div>
+          {showAgent && agent.error && <p className="agent-error" role="alert">{agent.error}</p>}
           <div className="composer-footnote" id="composer-help">
             <span role="status" aria-live="polite">
-              {generation ? status : imageGeneration ? imageGeneration.status :
+              {showAgent ? agentRunning ? <AgentActivity snapshot={agent.snapshot} /> : agent.classifierNeeded ? (
+                <button type="button" className="agent-inline-action" onClick={() => showSettings('agent')}>Choose a separate classifier model</button>
+              ) : null : generation ? status : imageGeneration ? imageGeneration.status :
                 remoteCompletion?.status || (activeChat ? 'AI can make mistakes.' : null)}
             </span>
             <span className="keyboard-hint">
@@ -1394,10 +1737,19 @@ export default function App({ account: session = null, onSignOut }) {
           </div>
         </div>
       </main>
+      {showAgent && <AgentDialogs agent={agent} />}
       {settingsTab && (
         <Suspense fallback={null}>
           <Settings
             settings={settings}
+            compact={compact || Boolean(window.hydroxideNative)}
+            agentEnabled={agentEnabled}
+            agentControls={<AgentDevicesSettings connection={agentDevices} account={account} local={localAgent} onConnectAccount={onConnectAccount} />}
+            classifier={classifier}
+            onClassifierChange={(value) => {
+              setClassifier(value);
+              agentPreference('classifier', value);
+            }}
             account={account?.username}
             cloudStatus={cloud?.status}
             live={cloud?.live}
@@ -1409,10 +1761,7 @@ export default function App({ account: session = null, onSignOut }) {
             onClose={() => setSettingsTab(null)}
             initialTab={settingsTab}
             onExport={exportBackup}
-            onImport={(category) => {
-              importCategory.current = category;
-              fileInput.current?.click();
-            }}
+            onImport={() => setImportOpen(true)}
             onDeleteAllChats={deleteAllChats}
             canDeleteAllChats={chats.length > 0 && !importingWorkspace}
             notification={toast}
@@ -1428,15 +1777,10 @@ export default function App({ account: session = null, onSignOut }) {
           resolve?.(value);
         }} />
       )}
-      <input
-        ref={fileInput}
-        type="file"
-        hidden
-        accept=".json,application/json"
-        className="visually-hidden"
-        onChange={(event) => importAll(event, importCategory.current)}
-        aria-label="Import selected workspace backup"
-      />
+      {importOpen && <BackupImportDialog onClose={() => setImportOpen(false)} onFile={(file) => {
+        setImportOpen(false);
+        importBackup(file);
+      }} />}
       <div className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">
         {toast}
       </div>
@@ -1456,28 +1800,23 @@ export default function App({ account: session = null, onSignOut }) {
         </div>
       )}
       {rename && (
-        <dialog
-          ref={renameDialog}
-          className="rename-dialog"
-          aria-labelledby="rename-heading"
-          onCancel={() => setRename(null)}
-          onClose={() => setRename(null)}
-        >
+        <AppDialog title="Rename conversation" onClose={() => setRename(null)}>
           <form
-            onSubmit={(e) => {
+            onSubmit={async (e) => {
               e.preventDefault();
-              if (!rename.title.trim()) return;
-              setWorkspace((w) => ({
+              const title = rename.title.trim();
+              if (!title) return;
+              if (rename.agent) {
+                if (!await agent.renameSession(rename.id, title)) return;
+              } else setWorkspace((w) => ({
                 ...w,
                 chats: w.chats.map((c) =>
-                  c.id === rename.id ? { ...c, title: rename.title.trim(), manualTitle: true } : c,
+                  c.id === rename.id ? { ...c, title, manualTitle: true } : c,
                 ),
               }));
-              renameDialog.current.close();
+              setRename(null);
             }}
           >
-            <h2 id="rename-heading">A new name</h2>
-            <p>Give this conversation a name that feels right.</p>
             <input
               value={rename.title}
               onChange={(e) => setRename({ ...rename, title: e.target.value })}
@@ -1485,21 +1824,27 @@ export default function App({ account: session = null, onSignOut }) {
               aria-label="Conversation name"
               autoFocus
             />
-            <div>
+            {rename.agent && agent.error && <p className="agent-error" role="alert">{agent.error}</p>}
+            <div className="app-dialog-actions">
               <button
                 type="button"
                 className="secondary-button"
-                onClick={() => renameDialog.current.close()}
+                onClick={() => setRename(null)}
               >
                 Cancel
               </button>
-              <button className="primary-button" disabled={!rename.title.trim()}>
+              <button className="primary-button" disabled={!rename.title.trim() || (rename.agent && agent.working)}>
                 Save name
               </button>
             </div>
           </form>
-        </dialog>
+        </AppDialog>
       )}
+      {confirmation && <ConfirmationDialog {...confirmation} onClose={(accepted) => {
+        confirmationPending.current = false;
+        setConfirmation(null);
+        confirmation.resolve(accepted);
+      }} />}
     </div>
   );
 }

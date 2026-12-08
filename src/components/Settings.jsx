@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowSquareOut,
   ArrowUp,
-  CaretDown,
+  CaretRight,
   Check,
   CheckCircle,
   Database,
@@ -12,23 +13,29 @@ import {
   Globe,
   Info,
   MagnifyingGlass,
+  Microphone,
   PaintBrush,
   Plus,
   SlidersHorizontal,
   SpinnerGap,
   SquaresFour,
+  Terminal,
   Trash,
   X,
 } from '@phosphor-icons/react';
 import { PRESETS, ICONS, ModelIcon, createProvider, inferIcon } from '../lib/providers';
 import { API_FORMATS } from '../lib/provider-formats.js';
-import { MODEL_KINDS, inferModelKind } from '../../shared/model-capabilities.js';
+import { MODEL_KINDS, enabledModels, inferModelKind } from '../../shared/model-capabilities.js';
 import { applyModelAutofill } from '../../shared/model-pricing.js';
+import { MAX_SYSTEM_PROMPT_LENGTH, normalizeSystemPromptMode } from '../../shared/system-prompt.js';
 import { accounts } from '#workspace-edition';
 import ModelPricing from './ModelPricing.jsx';
+import ChoiceMenu from './ChoiceMenu.jsx';
+import ColorPicker from './ColorPicker.jsx';
 import PricingAutofill from './PricingAutofill.jsx';
 import CustomProviderForm from './CustomProviderForm.jsx';
 import ProviderHeaders from './ProviderHeaders.jsx';
+import VoiceSettings from './VoiceSettings.jsx';
 import {
   COLOR_GROUPS,
   COLOR_PRESET_LIST,
@@ -44,11 +51,29 @@ import {
 import '../settings.css';
 
 const tabs = [
-  { id: 'providers', label: 'Providers', icon: SquaresFour },
-  { id: 'web', label: 'Web search', icon: Globe },
-  { id: 'preferences', label: 'Preferences', icon: SlidersHorizontal },
-  { id: 'colors', label: 'Colors', icon: PaintBrush },
-  { id: 'data', label: 'Data & backups', icon: Database },
+  { id: 'providers', label: 'Providers', icon: SquaresFour, description: 'Connections and enabled models' },
+  { id: 'web', label: 'Web search', icon: Globe, description: 'Search providers and defaults' },
+  { id: 'voice', label: 'Voice', icon: Microphone, description: 'Microphone transcription provider' },
+  { id: 'preferences', label: 'Preferences', icon: SlidersHorizontal, description: 'Chat defaults and workspace behavior' },
+  { id: 'colors', label: 'Colors', icon: PaintBrush, description: 'Light and dark mode, presets, and accents' },
+  { id: 'data', label: 'Data & backups', icon: Database, description: 'Export or import your workspace' },
+];
+const agentTab = { id: 'agent', label: 'Agent', icon: Terminal, description: 'Devices and approval model' };
+const iconOptions = ICONS.map(({ id, name }) => ({ value: id, label: name }));
+const formatOptions = API_FORMATS.map(({ id, name }) => ({ value: id, label: name }));
+const modelKindOptions = MODEL_KINDS.map(({ id, name }) => ({ value: id, label: name }));
+const systemPromptOptions = [
+  { value: 'default', label: 'Use default', detail: 'Send Hydroxide’s built-in instructions and the current date, time, and timezone.' },
+  { value: 'append', label: 'Add to default', detail: 'Send your instructions with Hydroxide’s built-in prompt.' },
+  { value: 'replace', label: 'Replace', detail: 'Send only your instructions. Leaving them blank sends no system prompt.' },
+  { value: 'off', label: 'Off', detail: 'Request chat replies without a system prompt.' },
+];
+const imageApiOptions = [
+  { value: 'auto', label: 'Automatic' },
+  { value: 'openai', label: 'OpenAI-compatible Images' },
+  { value: 'gemini', label: 'Gemini native images' },
+  { value: 'openrouter', label: 'OpenRouter Images' },
+  { value: 'xai', label: 'xAI Images' },
 ];
 const SEARCH_PROVIDERS = {
   tavily: { name: 'Tavily', keyUrl: 'https://app.tavily.com', placeholder: 'tvly-…' },
@@ -124,6 +149,11 @@ function ColorHexInput({ value, label, onChange }) {
 
 export default function Settings({
   settings,
+  compact,
+  agentEnabled,
+  agentControls,
+  classifier,
+  onClassifierChange,
   account: username,
   cloudStatus,
   live,
@@ -137,14 +167,17 @@ export default function Settings({
   onImport,
   onDeleteAllChats,
   canDeleteAllChats,
-  initialTab = 'providers',
+  initialTab = 'overview',
   notification,
   onDismissNotification,
 }) {
   const account = accounts ? username : null;
-  const [tab, setTab] = useState(
-    tabs.some((item) => item.id === initialTab) ? initialTab : 'providers',
-  );
+  const availableTabs = agentEnabled ? [...tabs.slice(0, 1), agentTab, ...tabs.slice(1)] : tabs;
+  const [selectedTab, setTab] = useState(initialTab);
+  const [sectionOpen, setSectionOpen] = useState(initialTab !== 'overview');
+  const overview = compact && !sectionOpen;
+  const activeTab = availableTabs.find((item) => item.id === selectedTab) ?? availableTabs[0];
+  const tab = activeTab.id;
   const [selectedId, setSelectedId] = useState(settings.providers[0]?.id || '');
   const [adding, setAdding] = useState(!settings.providers.length);
   const [customizing, setCustomizing] = useState(false);
@@ -159,17 +192,21 @@ export default function Settings({
   const [manualKind, setManualKind] = useState('auto');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [backupCategory, setBackupCategory] = useState('all');
-  const [migrationExport, setMigrationExport] = useState(false);
   const [editingPalette, setEditingPalette] = useState(null);
   const [prefersDark, setPrefersDark] = useState(() =>
     window.matchMedia('(prefers-color-scheme: dark)').matches,
   );
   const dialog = useRef(null);
+  const scroll = useRef(null);
+  const mobileTitle = useRef(null);
+  const selectedRow = useRef(null);
+  const returnFocus = useRef(false);
   const abort = useRef(null);
   const latest = useRef(settings);
   const formId = useId();
   latest.current = settings;
   const searchProvider = settings.webSearch.provider;
+  const systemPromptMode = normalizeSystemPromptMode(settings);
   const searchConnection = SEARCH_PROVIDERS[searchProvider];
   const provider =
     settings.providers.find((item) => item.id === selectedId) || settings.providers[0];
@@ -211,6 +248,15 @@ export default function Settings({
         previouslyFocused.focus();
     };
   }, []);
+
+  useEffect(() => {
+    if (scroll.current) scroll.current.scrollTop = 0;
+    if (!compact) return;
+    const restoreRow = overview && returnFocus.current;
+    const target = restoreRow ? selectedRow.current : mobileTitle.current;
+    target?.focus({ preventScroll: !restoreRow });
+    returnFocus.current = false;
+  }, [compact, overview, tab]);
 
   useEffect(() => {
     abort.current?.abort();
@@ -322,9 +368,9 @@ export default function Settings({
               inferModelKind({ ...model, kind: 'auto', detectedKind: undefined }),
           };
         });
-      const discoveredIds = new Set(discovered.map((model) => model.id));
-      const merged = [...discovered, ...existing.filter((model) => !discoveredIds.has(model.id))];
-      updateProvider({ models: merged }, providerId);
+      updateProvider({ models: discovered }, providerId);
+      setFilter('');
+      setModelKindFilter('all');
       setImportSuccess(
         discovered.length
           ? `Found ${discovered.length} model${discovered.length === 1 ? '' : 's'}. Choose which appear in your selector.`
@@ -391,36 +437,74 @@ export default function Settings({
     onClose();
   };
 
+  function back() {
+    if (compact && sectionOpen) {
+      returnFocus.current = true;
+      setSectionOpen(false);
+      return;
+    }
+    close();
+  }
+
   return (
     <dialog
       ref={dialog}
-      className={`settings-dialog ${settings.effects === false ? 'settings-effects-off' : ''}`}
+      className={`settings-dialog ${compact ? 'settings-compact' : ''} ${overview ? 'settings-overview' : ''} ${settings.effects === false ? 'settings-effects-off' : ''}`}
       aria-labelledby={`${formId}-title`}
       onCancel={(event) => {
+        if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        close();
+        back();
       }}
       onClick={(event) => {
         if (event.target === dialog.current) close();
       }}
     >
       <div className="settings-shell">
+        {compact && (
+          <header className="settings-mobile-header">
+            <button
+              type="button"
+              className="settings-mobile-back"
+              onClick={back}
+              aria-label={overview ? 'Close settings' : 'Back to settings'}
+            >
+              <ArrowLeft size={24} aria-hidden="true" />
+            </button>
+            <h1 id={`${formId}-title`} ref={mobileTitle} tabIndex={-1}>
+              {overview ? 'Settings' : activeTab.label}
+            </h1>
+          </header>
+        )}
         <aside className="settings-rail">
           <div className="settings-rail-title">
             <SlidersHorizontal size={21} weight="duotone" />
-            <span id={`${formId}-title`}>Settings</span>
+            <span id={compact ? undefined : `${formId}-title`}>Settings</span>
           </div>
           <nav aria-label="Settings sections">
-            {tabs.map((item) => (
+            {availableTabs.map((item) => (
               <button
                 type="button"
                 key={item.id}
-                className={tab === item.id ? 'settings-tab active' : 'settings-tab'}
-                aria-current={tab === item.id ? 'page' : undefined}
-                onClick={() => setTab(item.id)}
+                ref={tab === item.id ? selectedRow : undefined}
+                className={!compact && tab === item.id ? 'settings-tab active' : 'settings-tab'}
+                aria-current={!compact && tab === item.id ? 'page' : undefined}
+                onClick={() => {
+                  setTab(item.id);
+                  setSectionOpen(true);
+                }}
               >
-                <item.icon size={19} weight={tab === item.id ? 'duotone' : 'regular'} />
-                {item.label}
+                <item.icon
+                  className="settings-tab-icon"
+                  size={19}
+                  weight={compact || tab === item.id ? 'duotone' : 'regular'}
+                  aria-hidden="true"
+                />
+                <span className="settings-tab-label">
+                  <span>{item.label}</span>
+                  {compact && <small>{item.description}</small>}
+                </span>
+                {compact && <CaretRight className="settings-tab-chevron" size={17} aria-hidden="true" />}
               </button>
             ))}
           </nav>
@@ -439,7 +523,7 @@ export default function Settings({
           >
             <X size={20} />
           </button>
-          <div className="settings-scroll">
+          <div className="settings-scroll" ref={scroll}>
             {tab === 'providers' && (
               <>
                 <header className="settings-page-heading">
@@ -578,22 +662,11 @@ export default function Settings({
                           placeholder="My provider"
                         />
                       </label>
-                      <label className="settings-field">
+                      <div className="settings-field">
                         <span>API format</span>
-                        <div className="settings-select">
-                          <select
-                            value={provider.type || 'openai'}
-                            onChange={(event) => updateProvider({ type: event.target.value })}
-                          >
-                            {API_FORMATS.map((format) => (
-                              <option key={format.id} value={format.id}>
-                                {format.name}
-                              </option>
-                            ))}
-                          </select>
-                          <CaretDown size={15} />
-                        </div>
-                      </label>
+                        <ChoiceMenu label="API format" value={provider.type || 'openai'} options={formatOptions}
+                          onChange={(type) => updateProvider({ type })} />
+                      </div>
                       <label className="settings-field settings-field-wide">
                         <span>Base URL</span>
                         <input
@@ -626,43 +699,21 @@ export default function Settings({
                         />}
                         <small>{account ? 'Encrypted on the server and used for this provider’s HTTPS origin.' : 'Stored on this device and used by your local backend.'}</small>
                       </div>
-                      <label className="settings-field">
+                      <div className="settings-field">
                         <span>Default icon</span>
-                        <div className="settings-select">
-                          <select
-                            value={provider.icon || ICONS[0]?.id || ''}
-                            onChange={(event) => updateProvider({ icon: event.target.value })}
-                          >
-                            {ICONS.map((icon) => (
-                              <option key={icon.id} value={icon.id}>
-                                {icon.name}
-                              </option>
-                            ))}
-                          </select>
-                          <CaretDown size={15} />
-                        </div>
-                      </label>
-                      <label className="settings-field settings-field-wide">
+                        <ChoiceMenu label="Default icon" value={provider.icon || iconOptions[0]?.value} options={iconOptions}
+                          onChange={(icon) => updateProvider({ icon })} />
+                      </div>
+                      <div className="settings-field settings-field-wide">
                         <span>Image generation API</span>
-                        <div className="settings-select">
-                          <select
-                            value={provider.imageApi || 'auto'}
-                            onChange={(event) => updateProvider({ imageApi: event.target.value })}
-                          >
-                            <option value="auto">Automatic</option>
-                            <option value="openai">OpenAI-compatible Images</option>
-                            <option value="gemini">Gemini native images</option>
-                            <option value="openrouter">OpenRouter Images</option>
-                            <option value="xai">xAI Images</option>
-                          </select>
-                          <CaretDown size={15} />
-                        </div>
+                        <ChoiceMenu label="Image generation API" value={provider.imageApi || 'auto'} options={imageApiOptions}
+                          onChange={(imageApi) => updateProvider({ imageApi })} />
                         <small>
                           Used by image models independently of the chat format. Automatic
                           recognizes Gemini, OpenRouter, and xAI endpoints and uses the OpenAI
                           Images API for other providers.
                         </small>
-                      </label>
+                      </div>
                     </div>
                     <ProviderHeaders
                       headers={provider.customHeaders || []}
@@ -814,37 +865,23 @@ export default function Settings({
                                   <span dir="auto">{model.id}</span>
                                 </label>
                                 <div className="provider-model-controls">
-                                  <select
+                                  <ChoiceMenu
                                     className="provider-model-kind"
                                     value={model.kind || 'auto'}
-                                    onChange={(event) =>
-                                      updateModel(model.id, { kind: event.target.value })
-                                    }
-                                    aria-label={`Model type for ${model.id}`}
-                                    title="Model type"
-                                  >
-                                    {MODEL_KINDS.map((kind) => (
-                                      <option key={kind.id} value={kind.id}>
-                                        {kind.id === 'auto'
-                                          ? `Auto: ${MODEL_KINDS.find((item) => item.id === inferModelKind({ ...model, kind: 'auto' }))?.name || 'Chat'}`
-                                          : kind.name}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  <select
+                                    onChange={(kind) => updateModel(model.id, { kind })}
+                                    label={`Model type for ${model.id}`}
+                                    options={modelKindOptions.map((option) => option.value === 'auto' ? {
+                                      ...option,
+                                      label: `Auto: ${MODEL_KINDS.find((item) => item.id === inferModelKind({ ...model, kind: 'auto' }))?.name || 'Chat'}`,
+                                    } : option)}
+                                  />
+                                  <ChoiceMenu
                                     className="provider-model-icon"
-                                    value={model.icon || provider.icon || ICONS[0]?.id || ''}
-                                    onChange={(event) =>
-                                      updateModel(model.id, { icon: event.target.value })
-                                    }
-                                    aria-label={`Icon for ${model.id}`}
-                                  >
-                                    {ICONS.map((icon) => (
-                                      <option key={icon.id} value={icon.id}>
-                                        {icon.name}
-                                      </option>
-                                    ))}
-                                  </select>
+                                    value={model.icon || provider.icon || iconOptions[0]?.value}
+                                    onChange={(icon) => updateModel(model.id, { icon })}
+                                    label={`Icon for ${model.id}`}
+                                    options={iconOptions}
+                                  />
                                   <button
                                     type="button"
                                     className={`provider-model-pricing-button${model.pricing ? ' configured' : ''}`}
@@ -890,7 +927,7 @@ export default function Settings({
                           <span>Import from your provider, or add a model ID below.</span>
                         </div>
                       )}
-                      <form className="provider-manual-form" onSubmit={addManualModel}>
+                      <form className="provider-manual-form" onSubmit={addManualModel} noValidate>
                         <label className="settings-field provider-manual-id-field">
                           <span>Model ID</span>
                           <input
@@ -903,21 +940,16 @@ export default function Settings({
                             spellCheck="false"
                           />
                         </label>
-                        <label className="settings-field provider-manual-type-field">
+                        <div className="settings-field provider-manual-type-field">
                           <span>Model type</span>
-                          <select
+                          <ChoiceMenu
                             value={manualKind}
-                            onChange={(event) => setManualKind(event.target.value)}
-                            aria-label="Manual model type"
+                            onChange={setManualKind}
+                            label="Manual model type"
                             className="provider-manual-kind"
-                          >
-                            {MODEL_KINDS.map((kind) => (
-                              <option key={kind.id} value={kind.id}>
-                                {kind.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
+                            options={modelKindOptions}
+                          />
+                        </div>
                         <button type="submit" className="settings-button settings-button-secondary">
                           <Plus size={16} />
                           Add model
@@ -976,24 +1008,13 @@ export default function Settings({
                     </p>
                   </div>
                 </div>
-                <label className="settings-field settings-web-key">
+                <div className="settings-field settings-web-key">
                   <span>Search provider</span>
-                  <div className="settings-select">
-                    <select
-                      value={searchProvider}
-                      onChange={(event) =>
-                        update({
-                          webSearch: { ...settings.webSearch, provider: event.target.value },
-                        })
-                      }
-                    >
-                      <option value="tavily">Tavily</option>
-                      <option value="exa">Exa</option>
-                    </select>
-                    <CaretDown size={15} />
-                  </div>
+                  <ChoiceMenu label="Search provider" value={searchProvider}
+                    options={Object.entries(SEARCH_PROVIDERS).map(([value, item]) => ({ value, label: item.name }))}
+                    onChange={(provider) => update({ webSearch: { ...settings.webSearch, provider } })} />
                   <small>Choose which service handles your model’s search and page requests.</small>
-                </label>
+                </div>
                 <div className="settings-field settings-web-key">
                   <label htmlFor={`${formId}-${searchProvider}`}>
                     {searchConnection.name} API key
@@ -1048,6 +1069,39 @@ export default function Settings({
                     Web tools require a model that supports tool calling. Search and page requests
                     may incur charges on your {searchConnection.name} account.
                   </p>
+                </div>
+              </>
+            )}
+
+            {tab === 'voice' && <VoiceSettings voice={settings.voice} onChange={(voice) => update({ voice })}
+              account={account} onSaveCredential={onSaveCredential}
+              StoredSecret={StoredSecret} SecretInput={SecretInput} />}
+
+            {agentEnabled && tab === 'agent' && (
+              <>
+                <header className="settings-page-heading">
+                  <h2>Agent</h2>
+                  <p>Manage devices and automatic approvals.</p>
+                </header>
+                {agentControls}
+                <div className="settings-field settings-web-key">
+                  <span>Approval classifier model</span>
+                  <ChoiceMenu label="Approval classifier model"
+                    value={classifier ? JSON.stringify([classifier.providerId, classifier.modelId]) : ''}
+                    placeholder="Choose a classifier model"
+                    options={[
+                      { value: '', label: 'Choose a classifier model' },
+                      ...enabledModels(settings.providers).map((model) => ({
+                        value: JSON.stringify([model.provider.id, model.id]),
+                        label: `${model.name} · ${model.provider.name}`,
+                      })),
+                    ]}
+                    onChange={(value) => {
+                      const [providerId, modelId] = value ? JSON.parse(value) : [];
+                      onClassifierChange(value ? { providerId, modelId } : null);
+                    }}
+                  />
+                  <small>Choose a different model from the one running the agent. It receives the proposed commands and file diffs. High-risk or uncertain actions are sent to you for review.</small>
                 </div>
               </>
             )}
@@ -1112,36 +1166,58 @@ export default function Settings({
                 <p className="settings-muted-note">
                   Your system’s reduced motion preference is always respected.
                 </p>
-                <label className="settings-field settings-system-field">
-                  <span>System instructions</span>
-                  <textarea
-                    value={settings.systemPrompt || ''}
-                    onChange={(event) => update({ systemPrompt: event.target.value })}
-                    rows={5}
-                    placeholder="Enter instructions for the model."
+                <div className="settings-field settings-system-field">
+                  <span>System prompt</span>
+                  <ChoiceMenu
+                    label="System prompt"
+                    value={systemPromptMode}
+                    options={systemPromptOptions}
+                    onChange={(systemPromptMode) => update({ systemPromptMode })}
                   />
-                  <small>
-                    Added to Hydroxide’s built-in instructions for every conversation. Current date,
-                    time, and your browser’s timezone are included automatically.
-                  </small>
-                </label>
-                <label className="settings-temperature">
-                  <span>
-                    Temperature <output>{Number(settings.temperature ?? 0.7).toFixed(1)}</output>
-                  </span>
-                  <input
-                    type="range"
-                    min="0"
-                    max="2"
-                    step="0.1"
-                    value={settings.temperature ?? 0.7}
-                    onChange={(event) => update({ temperature: Number(event.target.value) })}
+                  <small>{systemPromptOptions.find(({ value }) => value === systemPromptMode).detail}</small>
+                  {(systemPromptMode === 'append' || systemPromptMode === 'replace') && (
+                    <label className="settings-field">
+                      <span>System instructions</span>
+                      <textarea
+                        value={settings.systemPrompt || ''}
+                        onChange={(event) => update({ systemPrompt: event.target.value })}
+                        maxLength={MAX_SYSTEM_PROMPT_LENGTH}
+                        rows={5}
+                        placeholder="Enter instructions for the model."
+                      />
+                    </label>
+                  )}
+                </div>
+                <div className="settings-option-row">
+                  <div>
+                    <strong>Temperature</strong>
+                    <p>Turn off to use the model’s default temperature.</p>
+                  </div>
+                  <Switch
+                    checked={settings.temperatureEnabled !== false}
+                    onChange={(value) => update({ temperatureEnabled: value })}
+                    label="Set custom temperature"
                   />
-                  <small>
-                    <span>More focused</span>
-                    <span>More expressive</span>
-                  </small>
-                </label>
+                </div>
+                {settings.temperatureEnabled !== false && (
+                  <label className="settings-temperature">
+                    <span>
+                      Temperature value <output>{Number(settings.temperature ?? 0.7).toFixed(1)}</output>
+                    </span>
+                    <input
+                      type="range"
+                      min="0"
+                      max="2"
+                      step="0.1"
+                      value={settings.temperature ?? 0.7}
+                      onChange={(event) => update({ temperature: Number(event.target.value) })}
+                    />
+                    <small>
+                      <span>More focused</span>
+                      <span>More expressive</span>
+                    </small>
+                  </label>
+                )}
               </>
             )}
 
@@ -1266,25 +1342,21 @@ export default function Settings({
                         const label = metadata?.label || key.replace(/([A-Z])/g, ' $1').replace(/^./, (value) => value.toUpperCase());
                         const value = colorPalette[key];
                         return (
-                          <label className="color-token" key={`${colorPaletteName}-${key}`}>
+                          <div className="color-token" key={`${colorPaletteName}-${key}`}>
                             <span className="color-token-label">
                               <strong>{label}</strong>
                               <small>{metadata?.description}</small>
                             </span>
                             <span className="color-token-input">
-                              <input
-                                type="color"
-                                value={toPickerHex(value)}
-                                onChange={(event) => updateColorToken(colorPaletteName, key, event.target.value)}
-                                aria-label={`${label} color`}
-                              />
+                              <ColorPicker label={label} value={toPickerHex(value)}
+                                onChange={(next) => updateColorToken(colorPaletteName, key, next)} />
                               <ColorHexInput
                                 value={value}
                                 label={label}
                                 onChange={(next) => updateColorToken(colorPaletteName, key, next)}
                               />
                             </span>
-                          </label>
+                          </div>
                         );
                       })}
                     </div>
@@ -1311,30 +1383,25 @@ export default function Settings({
                     Importing a category replaces the corresponding data in this workspace.
                   </p>
                 </div>
-                <label className="settings-backup-category">
-                  <span>What to include</span>
-                  <select
-                    aria-label="What to include in the backup"
+                <div className="settings-backup-category">
+                  <span>What to export</span>
+                  <ChoiceMenu
+                    label="What to export"
                     value={backupCategory}
-                    onChange={(event) => setBackupCategory(event.target.value)}
-                  >
-                    <option value="all">Everything</option>
-                    <option value="chats">Chats and generated images</option>
-                    <option value="providers">{account ? 'Providers and API keys' : 'Providers'}</option>
-                    <option value="preferences">Preferences only</option>
-                  </select>
-                </label>
-                {accounts && !account && ['all', 'providers'].includes(backupCategory) && (
-                  <label className="settings-option-row">
-                    <span>Include readable credentials for cloud migration</span>
-                    <input type="checkbox" checked={migrationExport} onChange={(event) => setMigrationExport(event.target.checked)} />
-                  </label>
-                )}
+                    onChange={setBackupCategory}
+                    options={[
+                      { value: 'all', label: 'Everything' },
+                      { value: 'chats', label: 'Chats and generated images' },
+                      { value: 'providers', label: 'Providers and API keys' },
+                      { value: 'preferences', label: 'Preferences only' },
+                    ]}
+                  />
+                </div>
                 <div className="settings-backup-actions">
                   <button
                     type="button"
                     className="settings-button settings-button-primary"
-                    onClick={() => onExport(backupCategory, migrationExport && ['all', 'providers'].includes(backupCategory))}
+                    onClick={() => onExport(backupCategory)}
                   >
                     <ArrowDown size={18} />
                     Export selection
@@ -1342,20 +1409,18 @@ export default function Settings({
                   <button
                     type="button"
                     className="settings-button settings-button-secondary"
-                    onClick={() => onImport(backupCategory)}
+                    onClick={onImport}
                   >
                     <ArrowUp size={18} />
-                    Import selection
+                    Import backup
                   </button>
                 </div>
                 <div className="settings-note">
                   <Info size={19} />
                   <p>
                     {account
-                      ? 'Hydroxide encrypts credentials automatically. Restore hosted credentials by signing in to the account that exported them.'
-                      : accounts
-                        ? 'Exports omit credentials unless you include them for migration.'
-                        : 'Exports omit API keys and custom header values.'}
+                      ? 'You can import backups with readable credentials. The server encrypts exported credentials for restore on the same account.'
+                      : 'Everything and provider exports include API keys and custom header values as readable text.'}
                   </p>
                 </div>
                 <div className="settings-option-row settings-backup-detail">

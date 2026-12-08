@@ -1,47 +1,17 @@
-import { IMAGE_MIME_TYPES, imageIds } from '../../shared/image-requests.js';
+import { readImageDataUrl } from '../../shared/chat-images.js';
+import { imageIds } from '../../shared/image-requests.js';
 
 export function validateImageFile(input) {
-  if (!input || typeof input.id !== 'string' || !input.id || typeof input.dataUrl !== 'string')
-    throw new Error('A generated image file is invalid.');
-  if (input.dataUrl.length > 30 * 1024 * 1024)
-    throw new Error('A generated image exceeds the 20 MB file limit.');
-  const match = /^data:(image\/(?:png|jpeg|webp|gif|avif));base64,([A-Za-z0-9+/]+={0,2})$/.exec(
-    input.dataUrl,
-  );
-  if (!match || !IMAGE_MIME_TYPES.includes(match[1]))
-    throw new Error('Generated images must be raster image files with base64 data.');
-  const decodedBytes =
-    Math.floor((match[2].length * 3) / 4) -
-    (match[2].endsWith('==') ? 2 : match[2].endsWith('=') ? 1 : 0);
-  if (decodedBytes > 20 * 1024 * 1024)
-    throw new Error('A generated image exceeds the 20 MB file limit.');
-  let prefix;
-  try {
-    prefix = atob(match[2].slice(0, 64));
-  } catch {
-    throw new Error('The image file contains invalid base64 data.');
-  }
-  const starts = (signature) => signature.every((byte, index) => prefix.charCodeAt(index) === byte);
-  const detected = starts([137, 80, 78, 71, 13, 10, 26, 10])
-    ? 'image/png'
-    : starts([255, 216, 255])
-      ? 'image/jpeg'
-      : prefix.startsWith('RIFF') && prefix.slice(8, 12) === 'WEBP'
-        ? 'image/webp'
-        : /^GIF8[79]a/.test(prefix)
-          ? 'image/gif'
-          : prefix.slice(4, 8) === 'ftyp' && /avif|avis/.test(prefix.slice(8, 32))
-            ? 'image/avif'
-            : '';
-  if (detected !== match[1])
-    throw new Error('The generated image data does not match its raster file type.');
-  return { id: input.id, dataUrl: input.dataUrl, mimeType: match[1] };
+  if (!input || typeof input.id !== 'string' || !input.id)
+    throw new Error('An image file is invalid.');
+  const { mimeType } = readImageDataUrl(input.dataUrl);
+  return { id: input.id, dataUrl: input.dataUrl, mimeType };
 }
 
 export function validateImageBackup(raw, chats) {
   const needed = new Set(imageIds(chats));
   if (raw == null && !needed.size) return [];
-  if (!Array.isArray(raw)) throw new Error('This backup is missing its generated image files.');
+  if (!Array.isArray(raw)) throw new Error('This backup is missing its image files.');
   const ids = new Set();
   const files = raw.map((entry) => {
     const image = validateImageFile(entry);
@@ -50,7 +20,7 @@ export function validateImageBackup(raw, chats) {
     return image;
   });
   if ([...needed].some((id) => !ids.has(id)))
-    throw new Error('This backup is missing a generated image.');
+    throw new Error('This backup is missing a saved image.');
   return files.filter((file) => needed.has(file.id));
 }
 

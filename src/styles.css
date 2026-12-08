@@ -502,6 +502,7 @@ kbd {
   font-size: 0.75rem;
   font-weight: 550;
   display: block;
+  overflow-wrap: anywhere;
 }
 .workspace-profile small {
   font-size: 0.6875rem;
@@ -806,7 +807,7 @@ kbd {
 }
 .welcome-brand h1 {
   margin: 0;
-  font-size: clamp(2.25rem, 7vw, 3.75rem);
+  font-size: clamp(1.55rem, 7vw, 3.75rem);
   font-weight: 620;
   line-height: 1.1;
   letter-spacing: -0.052em;
@@ -854,6 +855,54 @@ kbd {
 .composer textarea:focus-visible {
   outline: none;
 }
+.composer-attachments,
+.message-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.composer-attachments {
+  margin-block-end: 12px;
+}
+.composer-attachments li {
+  position: relative;
+  width: 64px;
+  height: 58px;
+}
+.composer-attachments img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.composer-attachments button {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 3px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-width: 0;
+  padding: 0;
+  background: var(--raised);
+  border-radius: 7px;
+}
+.composer-attachment-status,
+.composer-attachment-error {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.composer-attachment-error {
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
 .composer-toolbar {
   display: flex;
   align-items: center;
@@ -885,6 +934,10 @@ kbd {
   color: var(--accent-dim);
   background: var(--accent-soft);
   border-color: var(--accent);
+}
+.composer-attach {
+  justify-content: center;
+  min-width: 38px;
 }
 .composer-tool-divider {
   display: none;
@@ -977,6 +1030,24 @@ kbd {
   max-width: 85%;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.message-attachments:not(:last-child) {
+  margin-block-end: 8px;
+}
+.message-attachments li {
+  min-width: 0;
+  max-width: 100%;
+}
+.message-attachments img {
+  display: block;
+  max-width: min(220px, 100%);
+  max-height: 180px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+.message-image-status {
+  color: var(--muted);
+  font-size: 0.8125rem;
 }
 .user-avatar {
   width: 30px;
@@ -1384,7 +1455,7 @@ kbd {
   z-index: 100;
   transform-origin: var(--radix-dropdown-menu-content-transform-origin);
 }
-.context-menu [role='menuitem'] {
+.context-menu :is([role='menuitem'], [role='menuitemradio']) {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1395,7 +1466,7 @@ kbd {
   color: var(--muted);
   outline: none;
 }
-.context-menu [role='menuitem'][data-highlighted] {
+.context-menu :is([role='menuitem'], [role='menuitemradio'])[data-highlighted] {
   background: var(--surface-hover);
   color: var(--text);
   outline: 2px solid var(--focus);
@@ -1408,6 +1479,50 @@ kbd {
   height: 1px;
   background: var(--border);
   margin: 5px;
+}
+.choice-trigger {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  text-align: start;
+}
+.choice-trigger:not(.web-button) {
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--input-border, var(--border));
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 0.8125rem;
+}
+.choice-trigger:not(:disabled):is(:hover, [data-state='open']) {
+  background: var(--surface-hover);
+}
+.choice-trigger > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.choice-trigger > svg {
+  flex: none;
+}
+.choice-menu {
+  min-width: min(var(--radix-dropdown-menu-trigger-width, 0px), calc(100vw - 20px));
+  max-width: min(420px, calc(100vw - 20px));
+  max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.choice-menu [role='menuitemradio'] {
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.choice-menu [role='menuitemradio'] > span:last-child:not(:first-child) {
+  display: flex;
+  flex: none;
 }
 .toast {
   position: fixed;
@@ -1458,17 +1573,63 @@ kbd {
   font-size: 0.875rem;
   line-height: 1.6;
 }
-.rename-dialog input {
+.rename-dialog form > input:not([type='file']) {
   width: 100%;
   padding: 12px;
   margin-block: 8px 24px;
   font-size: 1rem;
 }
-.rename-dialog form > div {
+.app-dialog-actions {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
   flex-wrap: wrap;
+}
+.app-dialog {
+  --settings-text: var(--text);
+  --settings-muted: var(--muted);
+}
+.app-dialog-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-block-end: 12px;
+}
+.app-dialog[role='alertdialog'] .app-dialog-actions {
+  margin-block-start: 20px;
+}
+.app-dialog .destructive-button {
+  color: var(--error);
+  background: var(--surface);
+  border: 1px solid var(--error);
+  white-space: normal;
+}
+.app-dialog .destructive-button:hover {
+  background: var(--surface-hover);
+}
+.backup-drop,
+.backup-paste {
+  display: grid;
+  gap: 12px;
+}
+.backup-drop {
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.backup-paste {
+  margin-block-start: 16px;
+}
+.backup-drop button,
+.backup-paste button {
+  justify-self: start;
+}
+.backup-paste textarea {
+  resize: vertical;
+  font-family: var(--font-mono, monospace);
 }
 .primary-button,
 .secondary-button {
@@ -1590,6 +1751,10 @@ kbd {
   pointer-events: none;
   transform: translateX(-100%);
   transition-delay: 0s, 240ms;
+}
+.app.sidebar-overlay .sidebar.sidebar-dragging {
+  visibility: visible;
+  transition: none;
 }
 .sidebar-overlay.effects-paused .sidebar {
   transition: none;

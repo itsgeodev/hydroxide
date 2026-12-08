@@ -8,16 +8,39 @@ import '../conversation-polish.css';
 
 const Markdown = lazy(() => import('./Markdown.jsx'));
 
+function MessageImage({ image, readImage }) {
+  const [source, setSource] = useState(null);
+  useEffect(() => {
+    let active = true;
+    setSource(null);
+    readImage(image.id).then((file) => {
+      if (active) setSource(file?.dataUrl || '');
+    }).catch(() => {
+      if (active) setSource('');
+    });
+    return () => { active = false; };
+  }, [image.id, readImage]);
+
+  if (source === null) return <span className="message-image-status">Opening {image.name}…</span>;
+  if (!source) return <span className="message-image-status">{image.name} is unavailable.</span>;
+  return <img src={source} alt={image.name} title={image.name} onError={() => setSource('')} />;
+}
+
 export default function Message({
   message,
   animate = false,
   onArrived,
   effects = true,
   streaming,
+  showStreamingStatus = true,
+  thinkingDecoration,
+  revealAnswer = false,
   status,
   onRetry,
   isLast,
   onToast,
+  readImage,
+  renderContent,
   children,
 }) {
   const [copied, setCopied] = useState(false);
@@ -67,9 +90,9 @@ export default function Message({
     const timer = setTimeout(() => setReadyToDock(true), effects ? 220 : 0);
     return () => clearTimeout(timer);
   }, [hasVisibleText, effects]);
-  const [showDots, setShowDots] = useState(Boolean(streaming && !message.imageRequest));
+  const [showDots, setShowDots] = useState(Boolean(showStreamingStatus && streaming && !message.imageRequest));
   const finishing = showDots && hasVisibleText && !message.error && !message.interrupted;
-  const waiting = (streaming || finishing) && !readyToDock && !message.imageRequest;
+  const waiting = showStreamingStatus && (streaming || finishing) && !readyToDock && !message.imageRequest;
   useEffect(() => {
     if (waiting) {
       setShowDots(true);
@@ -86,7 +109,14 @@ export default function Message({
         aria-label="Your message"
       >
         <div className="user-message-content" dir="auto">
-          {message.content}
+          {readImage && message.attachments?.length > 0 && (
+            <ul className="message-attachments" aria-label="Attached images">
+              {message.attachments.map((image) => (
+                <li key={image.id}><MessageImage image={image} readImage={readImage} /></li>
+              ))}
+            </ul>
+          )}
+          {message.content && <div>{message.content}</div>}
         </div>
         <span className="user-avatar">You</span>
       </article>
@@ -103,7 +133,10 @@ export default function Message({
       <div className="assistant-avatar" aria-hidden="true">
         <span className="avatar-mark"><ModelIcon icon={message.icon || 'hydroxide'} size={21} /></span>
         {(waiting || showDots) && (
-          <span className="traveling-dots"><Orb active={effects} /></span>
+          <span className="traveling-dots">
+            {thinkingDecoration}
+            <Orb active={effects} />
+          </span>
         )}
       </div>
       <div className="assistant-body">
@@ -111,7 +144,7 @@ export default function Message({
           <strong>
             <bdi>{message.model || 'Assistant'}</bdi>
           </strong>
-          {streaming && !waiting && (
+          {showStreamingStatus && streaming && !waiting && (
             <span className="generating-label">
               {status || 'Generating'}
             </span>
@@ -139,11 +172,11 @@ export default function Message({
             <p dir="auto">{message.reasoning}</p>
           </details>
         )}
-        <div className="markdown" dir="auto">
+        {renderContent ? renderContent(setHasVisibleText) : <div className={`markdown${revealAnswer && message.content ? ' agent-answer-reveal' : ''}`} dir="auto">
           <Suspense fallback={<p>{message.content}</p>}>
             <Markdown streaming={streaming} animateWords={effects} onVisibleText={setHasVisibleText}>{message.content}</Markdown>
           </Suspense>
-        </div>
+        </div>}
         {children}
         <Sources sources={message.sources} />
         {message.error && (

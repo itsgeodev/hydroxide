@@ -135,7 +135,10 @@ async function serviceRequest(web, path, body, fetchImpl, signal) {
       `https://api.${web.provider === 'exa' ? 'exa.ai' : 'tavily.com'}/${path}`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${web.apiKey}` },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(web.provider === 'exa' ? { 'x-api-key': web.apiKey } : { Authorization: `Bearer ${web.apiKey}` }),
+        },
         body: JSON.stringify(body),
         signal,
       },

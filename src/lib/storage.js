@@ -1,8 +1,11 @@
 import { validateColorSettings, DEFAULT_COLORS } from './theme.js';
 import { normalizeCustomHeaders } from '../../shared/provider-headers.js';
 import { normalizeImageRequest } from '../../shared/image-requests.js';
+import { normalizeImageAttachments } from '../../shared/chat-images.js';
 import { normalizeChatCosts, normalizePricing } from '../../shared/model-pricing.js';
 import { WEB_PROVIDERS } from '../../shared/web-search.js';
+import { normalizeVoice } from '../../shared/voice.js';
+import { normalizeSystemPromptMode } from '../../shared/system-prompt.js';
 
 export const STORAGE_KEY = 'hydroxide.workspace.v1';
 export const BACKUP_CATEGORIES = Object.freeze({
@@ -17,7 +20,10 @@ const DEFAULT_SETTINGS = {
   webSearch: { provider: 'tavily', enabled: false },
   tavily: { apiKey: '' },
   exa: { apiKey: '' },
+  voice: normalizeVoice(),
+  systemPromptMode: 'default',
   systemPrompt: '',
+  temperatureEnabled: true,
   temperature: 0.7,
   autoRename: true,
   effects: true,
@@ -149,6 +155,9 @@ export function validateWorkspace(data, { recover = true } = {}) {
         sources: Array.isArray(m.sources) ? m.sources.map(safeSource).filter(Boolean) : [],
         interrupted: Boolean(m.interrupted || (recover && m.pending)),
         ...(!recover && m.pending ? { pending: true } : {}),
+        ...(m.role === 'user' && m.attachments != null
+          ? { attachments: normalizeImageAttachments(m.attachments) }
+          : {}),
         ...(m.imageRequest
           ? { imageRequest: normalizeImageRequest(m.imageRequest, { recover }) }
           : {}),
@@ -175,7 +184,10 @@ export function validateWorkspace(data, { recover = true } = {}) {
       },
       tavily: { apiKey: string(data.settings.tavily?.apiKey) },
       exa: { apiKey: string(data.settings.exa?.apiKey) },
+      voice: normalizeVoice(data.settings.voice),
+      systemPromptMode: normalizeSystemPromptMode(data.settings),
       systemPrompt: string(data.settings.systemPrompt),
+      temperatureEnabled: data.settings.temperatureEnabled !== false,
       temperature: Number.isFinite(Number(data.settings.temperature))
         ? Math.min(2, Math.max(0, Number(data.settings.temperature)))
         : DEFAULT_SETTINGS.temperature,
@@ -216,6 +228,7 @@ function withoutCredentials(workspace) {
       ...settings,
       tavily: { apiKey: '' },
       exa: { apiKey: '' },
+      voice: { ...normalizeVoice(settings.voice), apiKey: '' },
       providers: settings.providers.map(({ hasApiKey, clearApiKey, ...provider }) => ({
         ...provider,
         apiKey: '',
@@ -231,7 +244,7 @@ function withoutCredentials(workspace) {
 export function backupHasPlaintextCredentials(backup) {
   const data = backup?.category && backup.category !== 'all' ? backup.data : backup?.settings;
   if (!data) return false;
-  return WEB_PROVIDERS.some(({ id }) => Boolean(data[id]?.apiKey)) ||
+  return Boolean(data.voice?.apiKey) || WEB_PROVIDERS.some(({ id }) => Boolean(data[id]?.apiKey)) ||
     (Array.isArray(data.providers) && data.providers.some((provider) => provider?.apiKey ||
       (Array.isArray(provider?.customHeaders) && provider.customHeaders.some((header) => header?.value))));
 }
@@ -260,12 +273,13 @@ export function serializeCategoryBackup(workspace, category, media = [], { inclu
         ? {
             providers: structuredClone(settings.providers),
             selectedModel: structuredClone(workspace.selectedModel),
+            voice: normalizeVoice(settings.voice),
             ...Object.fromEntries(
               WEB_PROVIDERS.map(({ id }) => [id, { apiKey: string(settings[id]?.apiKey) }]),
             ),
           }
         : Object.fromEntries(
-            ['webSearch', 'systemPrompt', 'temperature', 'autoRename', 'effects', 'imageRequests', 'colors'].map(
+            ['webSearch', 'systemPromptMode', 'systemPrompt', 'temperatureEnabled', 'temperature', 'autoRename', 'effects', 'imageRequests', 'colors'].map(
               (key) => [key, structuredClone(settings[key])],
             ),
           );
@@ -297,6 +311,7 @@ function workspaceForCategory(workspace, category, data) {
   if (category === 'providers') {
     if (!Array.isArray(data.providers)) throw new Error('The providers backup is missing its providers.');
     const settings = { ...base.settings, providers: data.providers };
+    if (Object.hasOwn(data, 'voice')) settings.voice = data.voice;
     for (const { id } of WEB_PROVIDERS) {
       if (Object.hasOwn(data, id)) settings[id] = data[id];
     }
@@ -311,7 +326,9 @@ function workspaceForCategory(workspace, category, data) {
       'webSearch',
       'tavily',
       'exa',
+      'systemPromptMode',
       'systemPrompt',
+      'temperatureEnabled',
       'temperature',
       'autoRename',
       'effects',
@@ -320,7 +337,10 @@ function workspaceForCategory(workspace, category, data) {
     ]);
     if (Object.keys(data).some((key) => !allowed.has(key)))
       throw new Error('The preferences backup contains unsupported data.');
-    return { ...base, settings: { ...base.settings, ...data } };
+    const settings = { ...base.settings, ...data };
+    if (Object.hasOwn(data, 'systemPrompt') && !Object.hasOwn(data, 'systemPromptMode'))
+      settings.systemPromptMode = normalizeSystemPromptMode(data);
+    return { ...base, settings };
   }
   throw new Error('This backup category is not supported.');
 }

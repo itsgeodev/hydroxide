@@ -12,8 +12,8 @@ export class WebSearchError extends Error {
 }
 
 // A missing provider in existing workspaces and API clients means Tavily.
-export function normalizeWebSettings(web) {
-  if (web == null) return { enabled: false, provider: 'tavily', apiKey: '' };
+export function normalizeWebPreference(web) {
+  if (web == null) return { enabled: false, provider: 'tavily' };
   if (typeof web !== 'object' || Array.isArray(web))
     throw new WebSearchError('Web search settings must be an object.');
   const provider = web.provider ?? 'tavily';
@@ -21,15 +21,20 @@ export function normalizeWebSettings(web) {
     throw new WebSearchError('Choose Tavily or Exa as your web search provider.');
   if (web.enabled != null && typeof web.enabled !== 'boolean')
     throw new WebSearchError('Web search enabled must be a boolean.');
-  if (web.apiKey != null && typeof web.apiKey !== 'string')
+  return { enabled: web.enabled === true, provider };
+}
+
+export function normalizeWebSettings(web) {
+  const preference = normalizeWebPreference(web);
+  if (web?.apiKey != null && typeof web.apiKey !== 'string')
     throw new WebSearchError('The web search API key must be text.');
-  const apiKey = (web.apiKey || '').trim();
+  const apiKey = (web?.apiKey || '').trim();
   if (apiKey.length > 10000) throw new WebSearchError('The web search API key is too long.');
-  if (web.enabled && !apiKey)
+  if (preference.enabled && !apiKey)
     throw new WebSearchError(
-      `Add your ${provider === 'exa' ? 'Exa' : 'Tavily'} API key in settings to use web search.`,
+      `Add your ${preference.provider === 'exa' ? 'Exa' : 'Tavily'} API key in settings to use web search.`,
     );
-  return { enabled: web.enabled === true, provider, apiKey };
+  return { ...preference, apiKey };
 }
 
 const domainList = (description) => ({

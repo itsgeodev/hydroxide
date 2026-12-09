@@ -10,6 +10,7 @@ import { usesBuiltInSystemPrompt } from '../shared/system-prompt.js';
 import { normalizeWebSettings } from '../shared/web-search.js';
 import { autofillModels } from './model-autofill.mjs';
 import { createAgentRouter, defaultAgentRoot } from './agent.mjs';
+import { runLocalModel } from './local-model.mjs';
 import { accountAgentModels, browserLocal, cloudOrigin, createAccountProxy } from './account-proxy.mjs';
 import { createAgentRelay } from './agent-relay.mjs';
 import { readVoiceRequest, transcribe } from './transcription.mjs';
@@ -70,7 +71,8 @@ export function createApp({
   }
   const chatJson = express.json({ limit: MAX_CHAT_REQUEST_BYTES });
   const standardJson = express.json({ limit: '4mb' });
-  app.use((req, res, next) => (req.path === '/api/chat' ? chatJson : standardJson)(req, res, next));
+  app.use((req, res, next) =>
+    (req.path === '/api/chat' || req.path === '/api/local-model' ? chatJson : standardJson)(req, res, next));
   app.get('/api/health', (req, res) => res.json({
     ok: true, app: 'Hydroxide Chat', ...(agentEnabled && { agent: true, remoteAgent: true }),
   }));
@@ -79,6 +81,7 @@ export function createApp({
       fetchImpl, root: agentRoot, remoteModel: relay.modelFetch, remotePolicy: relay.policy,
       remoteSearch: relay.search,
       accountModels: (req, selection, classifier, web) => accountAgentModels(origin, req, selection, classifier, web),
+      accountExtensions: relay ? () => relay.extensions() : null,
     });
     app.all('/api/agent/remote', async (req, res) => {
       if (!browserLocal(req) || req.headers['x-hydroxide-agent'] !== '1')
@@ -120,6 +123,44 @@ export function createApp({
         res.off('close', disconnect);
       },
     };
+  }
+
+  // Cloud chats with a local provider reach this computer through the account relay.
+  if (agentEnabled && relay) {
+    app.post('/api/local-model', async (req, res) => {
+      const life = lifecycle(res, 15 * 60_000);
+      try {
+        if (!relay.policy(req)) throw new ApiError('Local model requests must come from Hydroxide Cloud.', 403);
+        const { path, provider, payload } = req.body || {};
+        const secret = payload?.web?.apiKey;
+        if (path === '/api/chat') {
+          res.status(200).set({
+            'Content-Type': 'application/x-ndjson; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            'X-Accel-Buffering': 'no',
+          });
+          res.flushHeaders();
+          const emit = (event) => {
+            if (!res.destroyed && !res.writableEnded) res.write(JSON.stringify(event) + '\n');
+          };
+          try {
+            await runLocalModel({ path, provider, payload, fetchImpl, signal: life.signal, emit });
+            emit({ type: 'done' });
+          } catch (error) {
+            emit({ type: 'error', message: redact(error.message, [secret]) });
+          } finally {
+            life.cleanup();
+            res.end();
+          }
+          return;
+        }
+        res.json(await runLocalModel({ path, provider, payload, fetchImpl, signal: life.signal }));
+      } catch (error) {
+        if (!res.headersSent) res.status(error.status || 500).json({ error: redact(error.message, [req.body?.payload?.web?.apiKey]) });
+      } finally {
+        life.cleanup();
+      }
+    });
   }
 
   app.post('/api/transcriptions',

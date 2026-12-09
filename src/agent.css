@@ -83,8 +83,101 @@
   text-underline-offset: 3px;
   text-align: start;
 }
-.agent-device-settings {
+.agent-devices {
   margin-block-end: 22px;
+}
+.agent-devices-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.agent-devices-head > div {
+  min-width: 0;
+}
+.agent-devices-head h3 {
+  margin: 0;
+}
+.agent-devices-head p {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.agent-devices-head .icon-button {
+  flex: none;
+}
+.agent-device-list {
+  display: grid;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.agent-device-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--raised);
+}
+.agent-device-card[data-online='false'] {
+  opacity: 0.72;
+}
+.agent-device-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.agent-device-card[data-online='true'] .agent-device-icon {
+  color: var(--accent-dim);
+}
+.agent-device-body {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+.agent-device-body strong {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+.agent-device-body small {
+  color: var(--muted);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+.agent-device-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.agent-device-status[data-online='true'] {
+  color: var(--accent-dim);
+}
+.agent-device-empty {
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  color: var(--muted);
+  font-size: 0.85rem;
+  text-align: center;
 }
 .agent-device-form {
   display: grid;
@@ -94,6 +187,69 @@
 }
 .agent-device-form .settings-field {
   width: min(100%, 24rem);
+}
+.agent-device-trigger {
+  gap: 7px;
+}
+.agent-device-trigger-name {
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-device-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.agent-device-dot[data-online='true'] {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.agent-device-menu {
+  min-width: 15rem;
+  max-width: min(22rem, calc(100vw - 20px));
+}
+.agent-device-menu-label {
+  padding: 6px 10px 4px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.agent-device-option {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.agent-device-option-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.agent-device-option small {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+.agent-device-menu-empty {
+  margin: 4px 10px 8px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.agent-remote-note[data-tone='error'] {
+  border-color: color-mix(in srgb, var(--error) 45%, var(--border));
+}
+@media (max-width: 560px) {
+  .agent-device-card {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+  .agent-device-card > button {
+    margin-inline-start: auto;
+  }
+  .agent-device-trigger-name {
+    max-width: 7rem;
+  }
 }
 .agent-remote-note {
   display: flex;
@@ -183,6 +339,143 @@
 }
 .agent-load-earlier {
   align-self: center;
+}
+.agent-queue {
+  display: grid;
+  gap: 2px;
+  max-height: 9.5rem;
+  margin: 0 0 8px;
+  padding: 5px;
+  overflow: auto;
+  list-style: none;
+  border: 1px dashed color-mix(in srgb, var(--accent) 26%, var(--border));
+  border-radius: 11px;
+  background: var(--raised);
+}
+.agent-queue li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 7px;
+  font-size: 0.8125rem;
+}
+.agent-queue li:hover {
+  background: var(--surface-hover);
+}
+.agent-queue-order {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-dim);
+  font-size: 0.68rem;
+  font-weight: 650;
+}
+.agent-queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-queue .icon-button {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}
+.send-button.steer-button {
+  background: color-mix(in srgb, var(--magic-cyan, var(--accent)) 18%, var(--surface));
+  color: var(--accent-dim);
+}
+.agent-extension-settings {
+  margin-block: 8px 0;
+}
+.agent-extension-settings + .agent-extension-settings {
+  margin-block-start: 0;
+}
+.agent-extension-settings .settings-fold-toggle strong > svg {
+  flex: none;
+}
+.agent-extension-settings + .settings-field {
+  margin-block-start: 18px;
+}
+.agent-extension-row {
+  align-items: flex-start;
+}
+.agent-extension-row > div:first-child {
+  min-width: 0;
+}
+.agent-extension-url,
+.agent-extension-tools {
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.agent-extension-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 2px;
+}
+.agent-extension-actions .settings-text-button.danger {
+  color: var(--error);
+}
+.agent-extension-form {
+  display: grid;
+  gap: 10px;
+  margin-block: 14px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.agent-extension-form .settings-field {
+  width: min(100%, 30rem);
+}
+.agent-extension-form .settings-field textarea {
+  min-height: 6.5rem;
+  resize: vertical;
+}
+.agent-extension-header-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 10px;
+}
+.agent-extension-header-fields .settings-field {
+  width: 100%;
+}
+.agent-extension-instructions {
+  margin-block-start: 6px;
+}
+.agent-extension-instructions summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.agent-extension-instructions pre {
+  max-height: 14rem;
+  margin-block: 6px 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--bg);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.78rem;
+}
+@media (max-width: 600px) {
+  .agent-extension-header-fields {
+    grid-template-columns: 1fr;
+  }
+  .agent-extension-row {
+    flex-wrap: wrap;
+  }
 }
 .agent-tool,
 .agent-review {

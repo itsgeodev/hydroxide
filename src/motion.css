@@ -1,0 +1,269 @@
+/* Sliding and settling motion for the shared workspace.
+   The effects switch, reduced motion, and hidden tabs stop these rules. */
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Frame and chrome ------------------------------------------------------- */
+  .topbar {
+    animation: topbar-settle 360ms var(--ease-out) backwards;
+  }
+  .welcome-brand h1 {
+    animation: heading-rise 460ms var(--ease-out) 60ms backwards;
+  }
+  .composer-dock {
+    animation: dock-rise 440ms var(--ease-out) 70ms backwards;
+  }
+  .main-workspace {
+    transition: margin-inline-start 260ms var(--ease-out);
+  }
+
+  /* The desktop rail slides in and out, and the workspace reclaims its space. */
+  @media (min-width: 801px) {
+    .app {
+      overflow: clip;
+    }
+    .app:not(.sidebar-overlay) .sidebar {
+      transition:
+        margin-inline-start 240ms var(--ease-out),
+        visibility 0s linear 0s;
+    }
+    .app:not(.sidebar-overlay).sidebar-open .sidebar {
+      animation: rail-deck-in 260ms var(--ease-out) backwards;
+    }
+    .app:not(.sidebar-overlay).sidebar-closed .sidebar {
+      display: flex;
+      visibility: hidden;
+      margin-inline-start: -272px;
+      transition:
+        margin-inline-start 240ms var(--ease-out),
+        visibility 0s linear 240ms;
+    }
+  }
+  @media (min-width: 801px) and (max-width: 1200px) {
+    .app:not(.sidebar-overlay).sidebar-closed .sidebar {
+      margin-inline-start: -246px;
+    }
+  }
+
+  /* Sidebar rail ----------------------------------------------------------- */
+  .sidebar-brand,
+  .new-chat,
+  .search-chats,
+  .history-label,
+  .sidebar-bottom {
+    animation: rail-item-in 240ms var(--ease-out) backwards;
+  }
+  .sidebar-brand {
+    animation-delay: 0ms;
+  }
+  .new-chat {
+    animation-delay: 24ms;
+  }
+  .search-chats {
+    animation-delay: 44ms;
+  }
+  .history-label {
+    animation-delay: 64ms;
+  }
+  .sidebar-bottom {
+    animation-delay: 84ms;
+  }
+  .chat-row {
+    animation: chat-row-in 240ms var(--ease-out) backwards;
+    animation-delay: calc(var(--row-index, 0) * 14ms + 40ms);
+  }
+
+  /* Conversation ----------------------------------------------------------- */
+  .conversation-content.chat-enter {
+    animation: conversation-in 320ms var(--ease-out) backwards;
+  }
+  .message-actions {
+    animation: actions-in 240ms var(--ease-out) backwards;
+  }
+  .composer-attachments li,
+  .agent-queue li {
+    animation: item-in 220ms var(--ease-out) backwards;
+  }
+  .agent-access-warning,
+  .agent-remote-note,
+  .agent-error {
+    animation: notice-in 260ms var(--ease-out) backwards;
+  }
+  .composer-shell {
+    transition:
+      transform 240ms var(--ease-out),
+      border-color 180ms ease,
+      box-shadow 240ms var(--ease-out);
+  }
+  .composer-shell:focus-within {
+    transform: translateY(-1px);
+  }
+  .composer-shell::after {
+    content: '';
+    position: absolute;
+    inset: -1px;
+    border: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+    border-radius: inherit;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .composer-shell.is-generating::after {
+    animation: composer-ring 2.8s ease-in-out infinite;
+  }
+
+  /* Menus and popovers ------------------------------------------------------ */
+  .model-popover[data-state='open'],
+  .context-menu[data-state='open'] {
+    animation: menu-in 170ms var(--ease-out);
+  }
+  .model-popover[data-state='open'][data-side='top'],
+  .context-menu[data-state='open'][data-side='top'] {
+    animation-name: menu-in-up;
+  }
+  .model-popover[data-state='closed'],
+  .context-menu[data-state='closed'] {
+    animation: menu-out 120ms var(--ease-out) forwards;
+  }
+
+  /* Dialogs and sheets ------------------------------------------------------ */
+  .app-dialog[open] {
+    animation: dialog-in 240ms var(--ease-out) backwards;
+  }
+  .app-dialog[open]::backdrop {
+    animation: scrim-in 220ms ease backwards;
+  }
+  .sources-sidebar[open] {
+    animation: sheet-in 320ms var(--ease-out) backwards;
+  }
+  .sources-sidebar[open]::backdrop {
+    animation: scrim-in 260ms ease backwards;
+  }
+  .sources-sidebar[open] .sources-sidebar-list li {
+    animation: sheet-row-in 240ms var(--ease-out) backwards;
+    animation-delay: calc(var(--source-index, 0) * 14ms + 40ms);
+  }
+
+  /* Settings ---------------------------------------------------------------- */
+  .settings-panel {
+    animation: panel-in 280ms var(--ease-out) backwards;
+  }
+  .app:not(.effects-paused) .settings-mobile-bar {
+    scroll-behavior: smooth;
+  }
+}
+
+@keyframes topbar-settle {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+}
+@keyframes heading-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+}
+@keyframes dock-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@keyframes rail-deck-in {
+  from {
+    opacity: 0.4;
+    transform: translateX(-14px);
+  }
+}
+@keyframes rail-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes chat-row-in {
+  from {
+    opacity: 0;
+    transform: translateY(7px);
+  }
+}
+@keyframes conversation-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes actions-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+@keyframes item-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes notice-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes composer-ring {
+  0%,
+  100% {
+    opacity: 0.18;
+  }
+  50% {
+    opacity: 0.62;
+  }
+}
+@keyframes menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px) scale(0.975);
+  }
+}
+@keyframes menu-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.975);
+  }
+}
+@keyframes menu-out {
+  to {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+}
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes sheet-row-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes scrim-in {
+  from {
+    opacity: 0;
+  }
+}

@@ -6,6 +6,7 @@ import { normalizeChatCosts, normalizePricing } from '../../shared/model-pricing
 import { WEB_PROVIDERS } from '../../shared/web-search.js';
 import { normalizeVoice } from '../../shared/voice.js';
 import { normalizeSystemPromptMode } from '../../shared/system-prompt.js';
+import { normalizeMcpServers, normalizeSkills } from '../../shared/agent-extensions.js';
 
 export const STORAGE_KEY = 'hydroxide.workspace.v1';
 export const BACKUP_CATEGORIES = Object.freeze({
@@ -29,6 +30,8 @@ const DEFAULT_SETTINGS = {
   effects: true,
   imageRequests: true,
   colors: DEFAULT_COLORS,
+  agentSkills: [],
+  agentMcp: [],
 };
 export const emptyWorkspace = () => ({
   chats: [],
@@ -61,6 +64,8 @@ export function validateWorkspace(data, { recover = true } = {}) {
   if (!Array.isArray(data.settings.providers))
     throw new Error('The backup is missing its provider settings.');
   const colors = validateColorSettings(data.settings.colors);
+  const agentSkills = normalizeSkills(data.settings.agentSkills);
+  const agentMcp = normalizeMcpServers(data.settings.agentMcp);
   const searchSettings = data.settings.webSearch;
   if (
     searchSettings !== undefined &&
@@ -119,6 +124,7 @@ export function validateWorkspace(data, { recover = true } = {}) {
         : 'auto',
       icon: string(p.icon, 'hydroxide'),
       enabled: p.enabled !== false,
+      localDeviceId: string(p.localDeviceId).slice(0, 100),
       models,
     };
   });
@@ -195,6 +201,8 @@ export function validateWorkspace(data, { recover = true } = {}) {
       effects: data.settings.effects !== false,
       imageRequests: data.settings.imageRequests !== false,
       colors,
+      agentSkills,
+      agentMcp,
     },
     selectedModel:
       isObject(data.selectedModel) &&
@@ -229,6 +237,15 @@ function withoutCredentials(workspace) {
       tavily: { apiKey: '' },
       exa: { apiKey: '' },
       voice: { ...normalizeVoice(settings.voice), apiKey: '' },
+      agentSkills: (settings.agentSkills || []).map((skill) => ({ ...skill })),
+      agentMcp: (settings.agentMcp || []).map((server) => ({
+        ...server,
+        headers: (server.headers || []).map((header) => ({
+          name: header.name,
+          value: '',
+          hasValue: Boolean(header.hasValue || header.value),
+        })),
+      })),
       providers: settings.providers.map(({ hasApiKey, clearApiKey, ...provider }) => ({
         ...provider,
         apiKey: '',
@@ -245,6 +262,8 @@ export function backupHasPlaintextCredentials(backup) {
   const data = backup?.category && backup.category !== 'all' ? backup.data : backup?.settings;
   if (!data) return false;
   return Boolean(data.voice?.apiKey) || WEB_PROVIDERS.some(({ id }) => Boolean(data[id]?.apiKey)) ||
+    (Array.isArray(data.agentMcp) && data.agentMcp.some((server) =>
+      Array.isArray(server?.headers) && server.headers.some((header) => header?.value))) ||
     (Array.isArray(data.providers) && data.providers.some((provider) => provider?.apiKey ||
       (Array.isArray(provider?.customHeaders) && provider.customHeaders.some((header) => header?.value))));
 }
@@ -266,6 +285,22 @@ export function serializeCategoryBackup(workspace, category, media = [], { inclu
   if (!SCOPED_BACKUP_CATEGORIES.has(category))
     throw new Error('Choose Chats, Providers, or Preferences for a scoped backup.');
   const { settings } = includeCredentials && category === 'providers' ? workspace : withoutCredentials(workspace);
+  const preferences = {
+    ...Object.fromEntries(
+      ['webSearch', 'systemPromptMode', 'systemPrompt', 'temperatureEnabled', 'temperature', 'autoRename', 'effects', 'imageRequests', 'colors'].map(
+        (key) => [key, structuredClone(settings[key])],
+      ),
+    ),
+    agentSkills: structuredClone(settings.agentSkills || []),
+    agentMcp: (settings.agentMcp || []).map((server) => ({
+      ...server,
+      headers: (server.headers || []).map((header) => ({
+        name: header.name,
+        value: '',
+        hasValue: Boolean(header.hasValue || header.value),
+      })),
+    })),
+  };
   const data =
     category === 'chats'
       ? { chats: structuredClone(workspace.chats), currentChatId: workspace.currentChatId, draft: workspace.draft, webEnabled: workspace.webEnabled }
@@ -278,11 +313,7 @@ export function serializeCategoryBackup(workspace, category, media = [], { inclu
               WEB_PROVIDERS.map(({ id }) => [id, { apiKey: string(settings[id]?.apiKey) }]),
             ),
           }
-        : Object.fromEntries(
-            ['webSearch', 'systemPromptMode', 'systemPrompt', 'temperatureEnabled', 'temperature', 'autoRename', 'effects', 'imageRequests', 'colors'].map(
-              (key) => [key, structuredClone(settings[key])],
-            ),
-          );
+        : preferences;
   const backup = {
     app: 'Hydroxide Chat',
     version: 1,
@@ -334,6 +365,8 @@ function workspaceForCategory(workspace, category, data) {
       'effects',
       'imageRequests',
       'colors',
+      'agentSkills',
+      'agentMcp',
     ]);
     if (Object.keys(data).some((key) => !allowed.has(key)))
       throw new Error('The preferences backup contains unsupported data.');

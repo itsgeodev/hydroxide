@@ -1,0 +1,464 @@
+html.assistant-mode,
+html.assistant-mode body {
+  background: transparent;
+}
+
+.app.assistant-active > :not(.assistant-root) {
+  display: none !important;
+}
+
+.assistant-root {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 80;
+  display: flex;
+  height: min(38svh, 420px);
+  min-height: 230px;
+  color: var(--text);
+  font-family: var(--font-sans);
+  transition: height 220ms var(--ease-out, ease-out);
+}
+
+.assistant-root.has-conversation {
+  height: min(60svh, 700px);
+}
+
+/* On Android the native sheet already has the phone-screen height. */
+html.assistant-native .assistant-root,
+html.assistant-native .assistant-root.has-conversation {
+  height: 100%;
+  min-height: 0;
+  transition: none;
+}
+
+.assistant-card {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 0 12px calc(8px + env(safe-area-inset-bottom));
+  overflow: hidden;
+  border-top: 1px solid var(--border-soft);
+  border-radius: 22px 22px 0 0;
+  background: var(--bg);
+  box-shadow: 0 -16px 44px color-mix(in srgb, #000000 18%, transparent);
+}
+
+html.assistant-native .assistant-card {
+  padding-top: 0;
+  border-top: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html.assistant-native.assistant-expanded .assistant-card {
+  padding-top: calc(var(--android-inset-top, 0px) + 4px);
+}
+
+.assistant-notch {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 100%;
+  height: 28px;
+  margin: 0;
+  padding: 10px 0 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.assistant-notch-line {
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.35;
+  transition: opacity 120ms ease-out;
+}
+
+.assistant-notch:active .assistant-notch-line,
+.assistant-notch:hover .assistant-notch-line {
+  opacity: 0.6;
+}
+
+html.assistant-native .assistant-notch {
+  display: none;
+}
+
+.assistant-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding-block-end: 2px;
+}
+
+.assistant-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 0 4px 0 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  font: 600 0.75rem/1 var(--font-sans);
+  letter-spacing: 0.02em;
+  text-transform: lowercase;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.assistant-mark {
+  width: 22px;
+  height: 22px;
+}
+
+.assistant-model {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.assistant-model .model-trigger {
+  width: 100%;
+  min-height: 34px;
+  margin: 0;
+  padding: 5px 8px;
+  border: 1px solid var(--border-soft);
+  border-radius: 11px;
+  background: var(--raised);
+  font-size: 0.75rem;
+  font-weight: 550;
+}
+
+.assistant-model .model-trigger > span {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.assistant-model .model-trigger > svg {
+  flex: 0 0 auto;
+}
+
+.assistant-icon {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border: 1px solid transparent;
+  border-radius: 11px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.assistant-conversation {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.assistant-conversation.is-empty {
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.assistant-conversation .conversation-content {
+  width: 100%;
+  max-width: 100%;
+  padding: 8px 2px 14px;
+}
+
+.assistant-conversation .message {
+  gap: 10px;
+  margin-block-end: 22px;
+}
+
+.assistant-conversation .user-message {
+  margin-block-end: 22px;
+}
+
+.assistant-conversation .user-message-content {
+  max-width: 88%;
+  padding: 10px 14px;
+  font-size: 0.875rem;
+  line-height: 1.55;
+}
+
+.assistant-conversation .user-avatar {
+  width: 26px;
+  height: 26px;
+}
+
+.assistant-conversation .assistant-avatar {
+  width: 26px;
+  min-width: 26px;
+  height: 28px;
+}
+
+.assistant-conversation .message-heading {
+  gap: 8px;
+  min-height: 24px;
+  margin-block-end: 5px;
+}
+
+.assistant-conversation .markdown {
+  max-width: 100%;
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+
+.assistant-conversation .markdown p {
+  margin-block-end: 12px;
+}
+
+.assistant-conversation .markdown h1 {
+  font-size: 1.25rem;
+}
+
+.assistant-conversation .markdown h2 {
+  font-size: 1.125rem;
+}
+
+.assistant-conversation .markdown h3 {
+  font-size: 1rem;
+}
+
+.assistant-conversation .markdown img {
+  border-radius: 10px;
+}
+
+.assistant-conversation .message-actions {
+  margin-block-start: 10px;
+}
+
+.assistant-conversation .message-actions button {
+  width: 32px;
+  height: 32px;
+}
+
+.assistant-conversation .thinking-stage {
+  padding: 14px 8px 8px;
+}
+
+.assistant-conversation .traveling-dots {
+  display: none;
+}
+
+.assistant-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 12px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.assistant-empty-mark {
+  width: 42px;
+  height: 42px;
+  margin-block-end: 6px;
+}
+
+.assistant-empty strong {
+  color: var(--text);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.assistant-status-line {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 0 0 auto;
+  padding-block-end: 2px;
+}
+
+.assistant-voice-status {
+  padding-inline-start: 4px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.assistant-error {
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--error) 34%, var(--border));
+  border-radius: 9px;
+  background: var(--error-soft);
+  color: var(--error);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.assistant-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 0 0 auto;
+  margin-block-start: auto;
+  padding: 4px;
+  border: 1px solid var(--input-border);
+  border-radius: 18px;
+  background: var(--raised);
+}
+
+.assistant-composer:focus-within {
+  border-color: var(--focus);
+}
+
+.assistant-composer textarea {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  max-height: 110px;
+  padding: 9px 8px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: 400 0.9375rem/1.35 var(--font-sans);
+  resize: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.assistant-composer textarea::-webkit-scrollbar {
+  display: none;
+}
+
+.assistant-composer textarea::placeholder {
+  color: var(--faint);
+}
+
+.assistant-mic,
+.assistant-send {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  width: 38px;
+  height: 38px;
+  border: 0;
+  border-radius: 12px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.assistant-mic {
+  background: none;
+  color: var(--muted);
+}
+
+.assistant-mic[data-active='true'] {
+  background: var(--accent-soft);
+  color: var(--accent-dim);
+}
+
+.assistant-mic:disabled {
+  opacity: 0.4;
+}
+
+.assistant-send {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.assistant-send:disabled {
+  opacity: 0.4;
+}
+
+@media (hover: hover) {
+  .assistant-icon:hover,
+  .assistant-brand:hover {
+    background: var(--surface-hover);
+  }
+
+  .assistant-model .model-trigger:hover {
+    border-color: var(--border);
+  }
+
+  .assistant-mic:not(:disabled):hover {
+    background: var(--surface-hover);
+  }
+
+  .assistant-send:not(:disabled):hover {
+    background: color-mix(in srgb, var(--accent) 88%, #000000);
+  }
+}
+
+@media (max-width: 380px) {
+  .assistant-word {
+    display: none;
+  }
+}
+
+@media (max-height: 420px) {
+  .assistant-notch {
+    height: 22px;
+    padding-top: 7px;
+  }
+
+  .assistant-top {
+    min-height: 34px;
+  }
+
+  .assistant-brand,
+  .assistant-icon {
+    min-height: 34px;
+    height: 34px;
+  }
+
+  .assistant-conversation .message {
+    margin-block-end: 16px;
+  }
+
+  .assistant-composer textarea,
+  .assistant-mic,
+  .assistant-send {
+    height: 34px;
+  }
+
+  .assistant-mic,
+  .assistant-send {
+    width: 34px;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .assistant-icon,
+  .assistant-brand,
+  .assistant-notch,
+  .assistant-send,
+  .assistant-mic {
+    transition: background-color 120ms ease-out, opacity 120ms ease-out, scale 120ms ease-out;
+  }
+
+  .assistant-notch:active,
+  .assistant-send:not(:disabled):active {
+    scale: 0.97;
+  }
+}

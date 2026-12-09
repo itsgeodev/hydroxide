@@ -1,11 +1,12 @@
 import { useLayoutEffect } from 'react';
 
-const swipeArea = 56;
+// Opening starts near the left side of the screen. The app padding moves the
+// workspace edge inward, so this is wider than a narrow system edge strip.
+const swipeArea = 72;
 const directionThreshold = 10;
 const commitDistance = 64;
 
-export function attachSidebarSwipe(workspace, panel, open, animate, setSidebarOpen) {
-    const surface = open ? panel : workspace;
+export function attachSidebarSwipe(surface, panel, open, animate, setSidebarOpen) {
     const direction = open ? -1 : 1;
     let gesture = null;
 
@@ -21,7 +22,7 @@ export function attachSidebarSwipe(workspace, panel, open, animate, setSidebarOp
         return;
       }
       const touch = event.touches[0];
-      // Opening starts at the screen edge; closing can start anywhere in the panel.
+      // Opening starts at the left side; closing can start anywhere in the panel.
       if (!open && (touch.clientX > swipeArea ||
         event.target.closest('input, textarea, select, [contenteditable], dialog, pre, table'))) return;
 
@@ -86,9 +87,9 @@ export function attachSidebarSwipe(workspace, panel, open, animate, setSidebarOp
     };
 }
 
-export function useSidebarSwipe(workspace, sidebar, enabled, open, animate, setSidebarOpen) {
+export function useSidebarSwipe(surface, sidebar, enabled, open, animate, setSidebarOpen) {
   useLayoutEffect(() => {
     if (!enabled) return;
-    return attachSidebarSwipe(workspace.current, sidebar.current, open, animate, setSidebarOpen);
-  }, [workspace, sidebar, enabled, open, animate, setSidebarOpen]);
+    return attachSidebarSwipe(surface.current, sidebar.current, open, animate, setSidebarOpen);
+  }, [surface, sidebar, enabled, open, animate, setSidebarOpen]);
 }

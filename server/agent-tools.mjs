@@ -26,6 +26,12 @@ export const agentTools = [
     commands: { type: 'array', minItems: 1, maxItems: 6, items: { type: 'object', properties: terminalFields, required: ['command'], additionalProperties: false } },
     continueOnError: { type: 'boolean' },
   }, ['commands']),
+  define('batch', 'Run up to twelve tool calls as one bulk action. Choose this for related reads, edits, searches, or commands instead of separate turns. Each call reports its own result, and one failed call does not stop the others.', {
+    calls: { type: 'array', minItems: 1, maxItems: 12, items: { type: 'object', properties: {
+      tool: { type: 'string', description: 'The exact name of an available tool.' }, args: { type: 'object' },
+    }, required: ['tool'], additionalProperties: false } },
+  }, ['calls']),
+  define('skill', 'Load the complete instructions for one installed skill before you do work that the skill covers.', { name: string }, ['name']),
   define('checklist', 'Replace the visible session checklist with the current plan and progress.', {
     items: { type: 'array', items: { type: 'object', properties: { content: string, status: { type: 'string', enum: states } },
       required: ['content', 'status'], additionalProperties: false } },
@@ -70,7 +76,7 @@ function describeChange(file, before, after) {
 
 export async function executeAgentTool(name, args, context) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Provide a JSON object for tool arguments.');
-  const { runtime, record, approve, ask, commit } = context;
+  const { runtime, record, approve, ask, commit, invoke, skills, signal } = context;
   async function readPath(file) {
     const resolved = await runtime.files('resolve', { path: file });
     const relative = path.relative(runtime.directory, resolved);
@@ -169,6 +175,36 @@ export async function executeAgentTool(name, args, context) {
     const original = prior ? prior.before : current.content;
     if (original !== content) record.changes.push(describeChange(location, original, content));
     return { path: location, additions: change.additions, deletions: change.deletions, removed: name === 'remove' };
+  }
+  if (name === 'batch') {
+    if (!Array.isArray(args.calls) || args.calls.length < 1 || args.calls.length > 12)
+      throw new Error('Provide one to twelve tool calls.');
+    if (typeof invoke !== 'function') throw new Error('Bulk execution is unavailable in this session.');
+    const results = [];
+    for (const call of args.calls) {
+      if (signal?.aborted) throw signal.reason;
+      if (!call || typeof call.tool !== 'string' || !call.tool.trim() || call.tool === 'batch') {
+        results.push({ tool: call?.tool || 'tool', error: 'Choose one available tool for each call.' });
+        continue;
+      }
+      try {
+        results.push({ tool: call.tool, result: await invoke(call.tool, call.args ?? {}) });
+      } catch (error) {
+        if (signal?.aborted) throw signal.reason;
+        results.push({ tool: call.tool, error: error?.message || 'The tool call failed.' });
+      }
+    }
+    return { results };
+  }
+  if (name === 'skill') {
+    const requested = text(args.name, 'a skill name', 60).toLowerCase();
+    const installed = (skills || []).filter((skill) => skill.enabled !== false);
+    const skill = installed.find((item) => item.name.toLowerCase() === requested);
+    if (!skill) throw new Error(installed.length
+      ? 'Skill not found. Choose one of: ' + installed.map((item) => item.name).join(', ') + '.'
+      : 'No skills are installed. Continue with the available tools.');
+    if (!skill.instructions.trim()) throw new Error('This skill has no instructions yet. Continue with the available tools.');
+    return { name: skill.name, description: skill.description, instructions: skill.instructions };
   }
   if (name === 'checklist') {
     if (!Array.isArray(args.items) || args.items.length > 25) throw new Error('Provide up to 25 checklist items.');

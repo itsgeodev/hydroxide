@@ -40,23 +40,26 @@ const same = (first, second) => first === second || JSON.stringify(first) === JS
 const record = (value) => value != null && typeof value === 'object' && !Array.isArray(value);
 const keyedList = (value) => Array.isArray(value) && value.every((item) => typeof item?.id === 'string');
 
-export function mergeWorkspace(base, local, remote) {
+export function mergeWorkspace(base, local, remote, key) {
   if (same(base, local)) return remote;
   if (same(base, remote) || same(local, remote)) return local;
   if (base !== undefined && (local === undefined || remote === undefined)) return undefined;
+  // Import models replaces a provider's whole model list. Merge it as one value so
+  // models that the import removed do not come back from the other copy.
+  if (key === 'models' && [base, local, remote].every(keyedList)) return local;
   if ([base, local, remote].every(keyedList)) {
     const index = (list) => new Map(list.map((item) => [item.id, item]));
     const old = index(base), ours = index(local), theirs = index(remote);
     const sharedIds = (list) => list.filter((id) => old.has(id) && ours.has(id) && theirs.has(id));
     const reordered = !same(sharedIds([...old.keys()]), sharedIds([...ours.keys()]));
     const order = new Set(reordered ? [...ours.keys(), ...theirs.keys()] : [...theirs.keys(), ...ours.keys()]);
-    return [...order].map((id) => mergeWorkspace(old.get(id), ours.get(id), theirs.get(id))).filter(Boolean);
+    return [...order].map((id) => mergeWorkspace(old.get(id), ours.get(id), theirs.get(id), key)).filter(Boolean);
   }
   if ([base, local, remote].every(record)) {
     const keys = new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(remote)]);
     const get = (object, key) => Object.hasOwn(object, key) ? object[key] : undefined;
     return Object.fromEntries([...keys].flatMap((key) => {
-      const value = mergeWorkspace(get(base, key), get(local, key), get(remote, key));
+      const value = mergeWorkspace(get(base, key), get(local, key), get(remote, key), key);
       return value === undefined ? [] : [[key, value]];
     }));
   }

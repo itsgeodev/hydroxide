@@ -26,8 +26,10 @@ export default function ModelPicker({
   kind = 'chat',
   placeholder,
   label,
+  onOpenChange,
 }) {
   const [open, setOpen] = useState(false);
+  const openRef = useRef(false);
   const [query, setQuery] = useState('');
   const mobile = useTouchLayout();
   const headingId = useId();
@@ -35,8 +37,11 @@ export default function ModelPicker({
   const searchInput = useRef(null);
   const optionList = useRef(null);
   const changeOpen = (next) => {
+    if (openRef.current === next) return;
+    openRef.current = next;
     setOpen(next);
     if (!next) setQuery('');
+    onOpenChange?.(next);
   };
   const all = enabledModels(providers, kind);
   const EmptyIcon = kind === 'image' ? ImageIcon : kind === 'video' ? FilmStrip : Cube;

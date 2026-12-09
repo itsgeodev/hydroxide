@@ -84,7 +84,10 @@ export default function Sources({ sources = [] }) {
             </header>
             <ol className="sources-sidebar-list">
               {sources.map((source, index) => (
-                <li key={`${source.url}-${index}`}>
+                <li
+                  key={`${source.url}-${index}`}
+                  style={{ '--source-index': Math.min(index, 8) }}
+                >
                   <SourceLink source={source} index={index} expanded />
                 </li>
               ))}

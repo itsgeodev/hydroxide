@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowSquareOut,
   ArrowUp,
-  CaretRight,
   Check,
   CheckCircle,
   Database,
@@ -26,6 +25,7 @@ import {
 import { PRESETS, ICONS, ModelIcon, createProvider, inferIcon } from '../lib/providers';
 import { API_FORMATS } from '../lib/provider-formats.js';
 import { MODEL_KINDS, enabledModels, inferModelKind } from '../../shared/model-capabilities.js';
+import { isLocalModelUrl } from '../../shared/local-models.js';
 import { applyModelAutofill } from '../../shared/model-pricing.js';
 import { MAX_SYSTEM_PROMPT_LENGTH, normalizeSystemPromptMode } from '../../shared/system-prompt.js';
 import { accounts } from '#workspace-edition';
@@ -51,14 +51,15 @@ import {
 import '../settings.css';
 
 const tabs = [
-  { id: 'providers', label: 'Providers', icon: SquaresFour, description: 'Connections and enabled models' },
-  { id: 'web', label: 'Web search', icon: Globe, description: 'Search providers and defaults' },
-  { id: 'voice', label: 'Voice', icon: Microphone, description: 'Microphone transcription provider' },
-  { id: 'preferences', label: 'Preferences', icon: SlidersHorizontal, description: 'Chat defaults and workspace behavior' },
-  { id: 'colors', label: 'Colors', icon: PaintBrush, description: 'Light and dark mode, presets, and accents' },
-  { id: 'data', label: 'Data & backups', icon: Database, description: 'Export or import your workspace' },
+  { id: 'providers', label: 'Providers', icon: SquaresFour },
+  { id: 'web', label: 'Web search', icon: Globe },
+  { id: 'voice', label: 'Voice', icon: Microphone },
+  { id: 'preferences', label: 'Preferences', icon: SlidersHorizontal },
+  { id: 'colors', label: 'Colors', icon: PaintBrush },
+  { id: 'data', label: 'Data & backups', icon: Database },
 ];
-const agentTab = { id: 'agent', label: 'Agent', icon: Terminal, description: 'Devices and approval model' };
+const agentTab = { id: 'agent', label: 'Agent', icon: Terminal };
+const PRESET_PREVIEW_COUNT = 8;
 const iconOptions = ICONS.map(({ id, name }) => ({ value: id, label: name }));
 const formatOptions = API_FORMATS.map(({ id, name }) => ({ value: id, label: name }));
 const modelKindOptions = MODEL_KINDS.map(({ id, name }) => ({ value: id, label: name }));
@@ -159,6 +160,7 @@ export default function Settings({
   live,
   onSignOut,
   connectionFetch = fetch,
+  connection,
   onSaveCredential,
   onAddCloudProvider,
   onChange,
@@ -167,15 +169,14 @@ export default function Settings({
   onImport,
   onDeleteAllChats,
   canDeleteAllChats,
-  initialTab = 'overview',
+  initialTab = 'providers',
   notification,
   onDismissNotification,
 }) {
   const account = accounts ? username : null;
   const availableTabs = agentEnabled ? [...tabs.slice(0, 1), agentTab, ...tabs.slice(1)] : tabs;
   const [selectedTab, setTab] = useState(initialTab);
-  const [sectionOpen, setSectionOpen] = useState(initialTab !== 'overview');
-  const overview = compact && !sectionOpen;
+  const [barOverflow, setBarOverflow] = useState('none');
   const activeTab = availableTabs.find((item) => item.id === selectedTab) ?? availableTabs[0];
   const tab = activeTab.id;
   const [selectedId, setSelectedId] = useState(settings.providers[0]?.id || '');
@@ -192,15 +193,14 @@ export default function Settings({
   const [manualKind, setManualKind] = useState('auto');
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [backupCategory, setBackupCategory] = useState('all');
+  const [allPresetsShown, setAllPresetsShown] = useState(false);
   const [editingPalette, setEditingPalette] = useState(null);
   const [prefersDark, setPrefersDark] = useState(() =>
     window.matchMedia('(prefers-color-scheme: dark)').matches,
   );
   const dialog = useRef(null);
   const scroll = useRef(null);
-  const mobileTitle = useRef(null);
-  const selectedRow = useRef(null);
-  const returnFocus = useRef(false);
+  const mobileBar = useRef(null);
   const abort = useRef(null);
   const latest = useRef(settings);
   const formId = useId();
@@ -252,11 +252,44 @@ export default function Settings({
   useEffect(() => {
     if (scroll.current) scroll.current.scrollTop = 0;
     if (!compact) return;
-    const restoreRow = overview && returnFocus.current;
-    const target = restoreRow ? selectedRow.current : mobileTitle.current;
-    target?.focus({ preventScroll: !restoreRow });
-    returnFocus.current = false;
-  }, [compact, overview, tab]);
+    const bar = mobileBar.current;
+    const active = bar?.querySelector('.settings-mobile-tab.active');
+    if (!bar || !active) return;
+    const barRect = bar.getBoundingClientRect();
+    const activeRect = active.getBoundingClientRect();
+    const margin = 36;
+    if (activeRect.left < barRect.left + margin) {
+      bar.scrollBy({ left: activeRect.left - (barRect.left + margin) });
+    } else if (activeRect.right > barRect.right - margin) {
+      bar.scrollBy({ left: activeRect.right - (barRect.right - margin) });
+    }
+  }, [compact, tab]);
+
+  useEffect(() => {
+    if (!compact) return;
+    const bar = mobileBar.current;
+    if (!bar) return;
+    let active = true;
+    const update = () => {
+      if (!active) return;
+      const barRect = bar.getBoundingClientRect();
+      const first = bar.firstElementChild;
+      const last = bar.lastElementChild;
+      if (!first || !last) return setBarOverflow('none');
+      const hasStart = first.getBoundingClientRect().left < barRect.left - 1;
+      const hasEnd = last.getBoundingClientRect().right > barRect.right + 1;
+      setBarOverflow(hasStart && hasEnd ? 'both' : hasStart ? 'start' : hasEnd ? 'end' : 'none');
+    };
+    update();
+    bar.addEventListener('scroll', update, { passive: true });
+    const observer = new ResizeObserver(update);
+    observer.observe(bar);
+    return () => {
+      active = false;
+      bar.removeEventListener('scroll', update);
+      observer.disconnect();
+    };
+  }, [compact, availableTabs.length, tab]);
 
   useEffect(() => {
     abort.current?.abort();
@@ -351,9 +384,10 @@ export default function Settings({
       const existing =
         latest.current.providers.find((item) => item.id === providerId)?.models || [];
       const existingById = new Map(existing.map((model) => [model.id, model]));
+      const seen = new Set();
       const discovered = data.models
         .map((model) => (typeof model === 'string' ? { id: model, name: model } : model))
-        .filter((model) => model?.id)
+        .filter((model) => model?.id && !seen.has(model.id) && seen.add(model.id))
         .map((model) => {
           const previous = existingById.get(model.id);
           return {
@@ -414,6 +448,11 @@ export default function Settings({
     setManualId('');
     setImportError('');
   }
+  function selectProvider(id) {
+    setSelectedId(id);
+    setAdding(false);
+    setCustomizing(false);
+  }
   function updateColorSettings(patch) {
     update({ colors: normalizeColorSettings({ ...colorSettings, ...patch }) });
   }
@@ -437,24 +476,15 @@ export default function Settings({
     onClose();
   };
 
-  function back() {
-    if (compact && sectionOpen) {
-      returnFocus.current = true;
-      setSectionOpen(false);
-      return;
-    }
-    close();
-  }
-
   return (
     <dialog
       ref={dialog}
-      className={`settings-dialog ${compact ? 'settings-compact' : ''} ${overview ? 'settings-overview' : ''} ${settings.effects === false ? 'settings-effects-off' : ''}`}
+      className={`settings-dialog ${compact ? 'settings-compact' : ''} ${settings.effects === false ? 'settings-effects-off' : ''}`}
       aria-labelledby={`${formId}-title`}
       onCancel={(event) => {
         if (event.target !== event.currentTarget) return;
         event.preventDefault();
-        back();
+        close();
       }}
       onClick={(event) => {
         if (event.target === dialog.current) close();
@@ -466,15 +496,43 @@ export default function Settings({
             <button
               type="button"
               className="settings-mobile-back"
-              onClick={back}
-              aria-label={overview ? 'Close settings' : 'Back to settings'}
+              onClick={close}
+              aria-label="Close settings"
             >
               <ArrowLeft size={24} aria-hidden="true" />
             </button>
-            <h1 id={`${formId}-title`} ref={mobileTitle} tabIndex={-1}>
-              {overview ? 'Settings' : activeTab.label}
+            <h1 id={`${formId}-title`} className="visually-hidden">
+              Settings
             </h1>
+            <nav
+              className="settings-mobile-bar"
+              data-overflow={barOverflow}
+              ref={mobileBar}
+              aria-label="Settings sections"
+            >
+              {availableTabs.map((item) => (
+                <button
+                  type="button"
+                  key={item.id}
+                  className={`settings-mobile-tab ${tab === item.id ? 'active' : ''}`}
+                  aria-current={tab === item.id ? 'page' : undefined}
+                  onClick={() => setTab(item.id)}
+                >
+                  <item.icon
+                    size={16}
+                    weight={tab === item.id ? 'duotone' : 'regular'}
+                    aria-hidden="true"
+                  />
+                  <span>{item.label}</span>
+                </button>
+              ))}
+            </nav>
           </header>
+        )}
+        {compact && (
+          <p className="visually-hidden" role="status" aria-live="polite">
+            {activeTab.label} settings
+          </p>
         )}
         <aside className="settings-rail">
           <div className="settings-rail-title">
@@ -486,25 +544,17 @@ export default function Settings({
               <button
                 type="button"
                 key={item.id}
-                ref={tab === item.id ? selectedRow : undefined}
-                className={!compact && tab === item.id ? 'settings-tab active' : 'settings-tab'}
-                aria-current={!compact && tab === item.id ? 'page' : undefined}
-                onClick={() => {
-                  setTab(item.id);
-                  setSectionOpen(true);
-                }}
+                className={tab === item.id ? 'settings-tab active' : 'settings-tab'}
+                aria-current={tab === item.id ? 'page' : undefined}
+                onClick={() => setTab(item.id)}
               >
                 <item.icon
                   className="settings-tab-icon"
                   size={19}
-                  weight={compact || tab === item.id ? 'duotone' : 'regular'}
+                  weight={tab === item.id ? 'duotone' : 'regular'}
                   aria-hidden="true"
                 />
-                <span className="settings-tab-label">
-                  <span>{item.label}</span>
-                  {compact && <small>{item.description}</small>}
-                </span>
-                {compact && <CaretRight className="settings-tab-chevron" size={17} aria-hidden="true" />}
+                <span>{item.label}</span>
               </button>
             ))}
           </nav>
@@ -524,12 +574,41 @@ export default function Settings({
             <X size={20} />
           </button>
           <div className="settings-scroll" ref={scroll}>
+            <div className="settings-panel" key={tab}>
             {tab === 'providers' && (
               <>
                 <header className="settings-page-heading">
                   <h2>Model connections</h2>
                   <p>Connect a provider and choose which models to enable.</p>
                 </header>
+                {compact ? (
+                  <div className="settings-provider-picker">
+                    <div className="settings-field">
+                      <span>Provider</span>
+                      <ChoiceMenu
+                        label="Provider"
+                        value={adding ? '__add' : provider?.id || ''}
+                        placeholder={settings.providers.length ? 'Choose a provider' : 'No providers yet'}
+                        options={[
+                          ...settings.providers.map((item) => ({
+                            value: item.id,
+                            label: item.name || 'Untitled provider',
+                          })),
+                          { value: '__add', label: 'Add a new provider' },
+                        ]}
+                        disabled={adding && !settings.providers.length}
+                        onChange={(value) => {
+                          if (value === '__add') {
+                            setAdding(true);
+                            setCustomizing(false);
+                            return;
+                          }
+                          selectProvider(value);
+                        }}
+                      />
+                    </div>
+                  </div>
+                ) : (
                 <div className="settings-provider-strip" aria-label="Configured providers">
                   {settings.providers.map((item) => (
                     <button
@@ -537,11 +616,7 @@ export default function Settings({
                       className={`provider-chip ${provider?.id === item.id && !adding ? 'active' : ''}`}
                       aria-pressed={provider?.id === item.id && !adding}
                       key={item.id}
-                      onClick={() => {
-                        setSelectedId(item.id);
-                        setAdding(false);
-                        setCustomizing(false);
-                      }}
+                      onClick={() => selectProvider(item.id)}
                     >
                       <ModelIcon icon={item.icon} size={18} />
                       <span>{item.name}</span>
@@ -572,6 +647,7 @@ export default function Settings({
                     Add custom provider
                   </button>
                 </div>
+                )}
                 {adding && customizing && (
                   <CustomProviderForm
                     cloud={Boolean(account)}
@@ -682,6 +758,27 @@ export default function Settings({
                           . The server connects directly to your endpoint. No browser CORS setup.
                         </small>
                       </label>
+                      {account && isLocalModelUrl(provider.baseUrl) && (
+                        <div className="settings-field settings-field-wide">
+                          <span>Computer for this local provider</span>
+                          <ChoiceMenu
+                            label="Computer for this local provider"
+                            value={provider.localDeviceId || 'any'}
+                            options={[
+                              { value: 'any', label: 'Any connected computer' },
+                              ...(connection?.devices || []).map((device) => ({
+                                value: device.id,
+                                label: `${device.name}${device.online ? '' : ' (offline)'}`,
+                              })),
+                            ]}
+                            onChange={(value) => updateProvider({ localDeviceId: value === 'any' ? '' : value })}
+                          />
+                          <small>
+                            Hydroxide Cloud sends this provider’s requests to that computer. Keep Hydroxide
+                            running there and connect it under Settings → Agent → Remote devices.
+                          </small>
+                        </div>
+                      )}
                       <div className="settings-field settings-field-key">
                         <label htmlFor={`${formId}-provider-key`}>API key</label>
                         {account ? <StoredSecret
@@ -717,6 +814,7 @@ export default function Settings({
                     </div>
                     <ProviderHeaders
                       headers={provider.customHeaders || []}
+                      collapsible={compact}
                       onChange={(customHeaders) => updateProvider({ customHeaders })}
                       onSaveValue={account ? (headerId, value, clear) => onSaveCredential({
                         providerId: provider.id, baseUrl: provider.baseUrl, headerId,
@@ -1081,7 +1179,7 @@ export default function Settings({
               <>
                 <header className="settings-page-heading">
                   <h2>Agent</h2>
-                  <p>Manage devices and automatic approvals.</p>
+                  <p>Manage devices, extensions, and automatic approvals.</p>
                 </header>
                 {agentControls}
                 <div className="settings-field settings-web-key">
@@ -1287,30 +1385,67 @@ export default function Settings({
                       Reset colors
                     </button>
                   </div>
-                  <div className="color-presets">
-                    {COLOR_PRESET_LIST.map((preset) => (
-                      <button
-                        type="button"
-                        key={preset.id}
-                        className={`color-preset ${colorSettings.preset === preset.id ? 'active' : ''}`}
-                        aria-pressed={colorSettings.preset === preset.id}
-                        onClick={() => applyPreset(preset.id)}
-                      >
-                        <span
-                          className="color-preset-swatch"
-                          style={{
-                            '--preset-one': preset.light.accent,
-                            '--preset-two': preset.light.magicViolet,
-                            '--preset-three': preset.light.magicCyan,
-                          }}
-                        />
-                        <span>
-                          <strong>{preset.label}</strong>
-                          <small>{preset.description}</small>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                  {compact ? (
+                    <div className="color-preset-select">
+                      <ChoiceMenu
+                        label="Color preset"
+                        value={colorSettings.preset}
+                        placeholder="Choose a preset"
+                        options={[
+                          ...(colorSettings.preset === 'custom'
+                            ? [{ value: 'custom', label: 'Custom', disabled: true }]
+                            : []),
+                          ...COLOR_PRESET_LIST.map((preset) => ({
+                            value: preset.id,
+                            label: preset.label,
+                          })),
+                        ]}
+                        onChange={(id) => applyPreset(id)}
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <div className="color-presets">
+                        {(allPresetsShown
+                          ? COLOR_PRESET_LIST
+                          : COLOR_PRESET_LIST.slice(0, PRESET_PREVIEW_COUNT)
+                        ).map((preset) => (
+                          <button
+                            type="button"
+                            key={preset.id}
+                            className={`color-preset ${colorSettings.preset === preset.id ? 'active' : ''}`}
+                            aria-pressed={colorSettings.preset === preset.id}
+                            onClick={() => applyPreset(preset.id)}
+                          >
+                            <span
+                              className="color-preset-swatch"
+                              style={{
+                                '--preset-one': preset.light.accent,
+                                '--preset-two': preset.light.magicViolet,
+                                '--preset-three': preset.light.magicCyan,
+                              }}
+                            />
+                            <span>
+                              <strong>{preset.label}</strong>
+                              <small>{preset.description}</small>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                      {COLOR_PRESET_LIST.length > PRESET_PREVIEW_COUNT && (
+                        <button
+                          type="button"
+                          className="settings-button settings-button-secondary color-presets-more"
+                          aria-expanded={allPresetsShown}
+                          onClick={() => setAllPresetsShown((shown) => !shown)}
+                        >
+                          {allPresetsShown
+                            ? 'Show less'
+                            : `Show ${COLOR_PRESET_LIST.length - PRESET_PREVIEW_COUNT} more`}
+                        </button>
+                      )}
+                    </>
+                  )}
                 </section>
                 <section
                   className="color-preview"
@@ -1447,6 +1582,7 @@ export default function Settings({
                 </button>
               </>
             )}
+            </div>
           </div>
           <div
             className={`settings-notification ${notification ? 'has-notification' : ''}`}

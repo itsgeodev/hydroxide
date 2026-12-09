@@ -1,5 +1,5 @@
 import { useId, useState } from 'react';
-import { Eye, EyeSlash, Plus, X } from '@phosphor-icons/react';
+import { CaretDown, Eye, EyeSlash, Plus, X } from '@phosphor-icons/react';
 import { accounts } from '#workspace-edition';
 
 const StoredSecret = accounts?.StoredSecret;
@@ -69,8 +69,76 @@ function HeaderRow({ header, index, onChange, onRemove, onSaveValue }) {
   );
 }
 
-export default function ProviderHeaders({ headers = [], onChange, onSaveValue }) {
+export default function ProviderHeaders({ headers = [], onChange, onSaveValue, collapsible = false }) {
   const titleId = useId();
+  const panelId = useId();
+  const [open, setOpen] = useState(!collapsible);
+  const addHeader = () => onChange([
+    ...headers,
+    { id: crypto.randomUUID(), name: '', value: '', enabled: true },
+  ]);
+  const addButton = (
+    <button
+      type="button"
+      className="settings-button settings-button-secondary"
+      onClick={addHeader}
+      disabled={headers.length >= 50}
+    >
+      <Plus size={16} />
+      Add header
+    </button>
+  );
+  const list = headers.length ? (
+    <div className="provider-header-list">
+      {headers.map((header, index) => (
+        <HeaderRow
+          key={header.id || index}
+          header={header}
+          onSaveValue={onSaveValue}
+          index={index}
+          onChange={(next) => onChange(headers.map((entry, i) => (i === index ? next : entry)))}
+          onRemove={() => onChange(headers.filter((_, i) => i !== index))}
+        />
+      ))}
+    </div>
+  ) : collapsible ? null : (
+    <p className="provider-headers-empty">
+      Add headers for your gateway, authentication, or provider-specific options.
+    </p>
+  );
+
+  if (collapsible) {
+    return (
+      <section className="provider-headers-section settings-fold" aria-labelledby={titleId}>
+        <button
+          type="button"
+          className="settings-fold-toggle"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <span>
+            <strong id={titleId}>Custom headers</strong>
+            <small>
+              {headers.length
+                ? `${headers.length} header${headers.length === 1 ? '' : 's'}`
+                : 'No headers yet'}
+            </small>
+          </span>
+          <CaretDown className="settings-fold-caret" size={17} aria-hidden="true" />
+        </button>
+        <div id={panelId} className="settings-fold-panel" hidden={!open}>
+          <p className="settings-fold-description">
+            Sent with model discovery, chat, and automatic titles. Matching names override default
+            headers.
+          </p>
+          <div className="settings-fold-actions">{addButton}</div>
+          {list}
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section className="provider-headers-section" aria-labelledby={titleId}>
       <div className="settings-section-title">
@@ -81,36 +149,9 @@ export default function ProviderHeaders({ headers = [], onChange, onSaveValue })
             headers.
           </p>
         </div>
-        <button
-          type="button"
-          className="settings-button settings-button-secondary"
-          onClick={() =>
-            onChange([...headers, { id: crypto.randomUUID(), name: '', value: '', enabled: true }])
-          }
-          disabled={headers.length >= 50}
-        >
-          <Plus size={16} />
-          Add header
-        </button>
+        {addButton}
       </div>
-      {headers.length ? (
-        <div className="provider-header-list">
-          {headers.map((header, index) => (
-            <HeaderRow
-              key={header.id || index}
-              header={header}
-              onSaveValue={onSaveValue}
-              index={index}
-              onChange={(next) => onChange(headers.map((entry, i) => (i === index ? next : entry)))}
-              onRemove={() => onChange(headers.filter((_, i) => i !== index))}
-            />
-          ))}
-        </div>
-      ) : (
-        <p className="provider-headers-empty">
-          Add headers for your gateway, authentication, or provider-specific options.
-        </p>
-      )}
+      {list}
     </section>
   );
 }

@@ -79,15 +79,50 @@ export async function transcribe(connection, { audio, filename }, fetchImpl, sig
       throw new ApiError(`Could not reach ${format.name}. Check the endpoint and try again.`, 502);
     }
     if (!response.ok) {
-      await response.body?.cancel().catch(() => {});
+      const providerMessage = (await response.text().catch(() => '')).slice(0, 500);
       const detail = [401, 403].includes(response.status) ? 'Check your credential.'
         : response.status === 429 ? 'The provider is rate limiting requests. Try again shortly.'
         : 'Check the provider settings and try again.';
-      throw new ApiError(`${format.name} returned HTTP ${response.status}. ${detail}`, 502);
+      const error = new ApiError(`${format.name} returned HTTP ${response.status}. ${detail}`, 502);
+      error.providerStatus = response.status;
+      error.providerMessage = providerMessage;
+      throw error;
     }
     if (text && /^text\/plain(?:;|$)/i.test(response.headers.get('Content-Type') || ''))
       return { text: await response.text() };
     return response.json().catch(() => { throw new ApiError(`${format.name} returned an invalid transcription response.`, 502); });
+  }
+
+  // ElevenLabs stores a transcript unless zero retention mode is available. When the plan refuses
+  // that mode, delete the stored transcript by ID at once. A failed deletion keeps the transcript.
+  async function deleteElevenTranscript(id) {
+    if (typeof id !== 'string' || !/^[\w-]{1,100}$/.test(id)) return false;
+    const endpoint = new URL(url.href);
+    endpoint.pathname = `${endpoint.pathname.replace(/\/+$/, '')}/transcripts/${id}`;
+    endpoint.search = '';
+    const headers = { 'xi-api-key': apiKey };
+    // Deletion can lag behind the request, so confirm it and try again a few times.
+    for (let attempt = 1; attempt <= 3; attempt += 1) {
+      try {
+        const removed = await fetchWithoutRedirects(fetchImpl, endpoint, { method: 'DELETE', headers, signal });
+        await removed.body?.cancel().catch(() => {});
+        // A missing transcript means an earlier request already removed it.
+        if (removed.status === 404) return true;
+        if (!removed.ok) return false;
+        const check = await fetchWithoutRedirects(fetchImpl, endpoint, { method: 'GET', headers, signal });
+        const gone = check.status === 404;
+        await check.body?.cancel().catch(() => {});
+        if (gone) return true;
+      } catch {
+        return false;
+      }
+      try {
+        await delay(300 * attempt, undefined, { signal });
+      } catch {
+        return false;
+      }
+    }
+    return false;
   }
 
   let transcript;
@@ -153,18 +188,39 @@ export async function transcribe(connection, { audio, filename }, fetchImpl, sig
     transcript = result?.results?.map((part) => part.alternatives?.[0]?.transcript || '').join(' ');
   } else {
     const eleven = format.id === 'elevenlabs';
-    const form = new FormData();
-    form.set('file', audio, filename);
-    form.set(eleven ? 'model_id' : 'model', model);
-    if (eleven) form.set('tag_audio_events', 'false');
-    if (language) {
-      if (format.id === 'openai' && /^gpt-transcribe(?:-|$)/.test(model)) {
-        const hint = language.toLowerCase();
-        form.append('languages[]', /^(zh-cn|zh-tw|zh-hk)$/.test(hint) ? hint : hint.split('-')[0]);
+    const headers = eleven ? { 'xi-api-key': apiKey } : bearer;
+    const buildForm = () => {
+      const form = new FormData();
+      form.set('file', audio, filename);
+      form.set(eleven ? 'model_id' : 'model', model);
+      if (eleven) form.set('tag_audio_events', 'false');
+      if (language) {
+        if (format.id === 'openai' && /^gpt-transcribe(?:-|$)/.test(model)) {
+          const hint = language.toLowerCase();
+          form.append('languages[]', /^(zh-cn|zh-tw|zh-hk)$/.test(hint) ? hint : hint.split('-')[0]);
+        }
+        else form.set(eleven ? 'language_code' : 'language', language.split('-')[0]);
       }
-      else form.set(eleven ? 'language_code' : 'language', language.split('-')[0]);
+      return form;
+    };
+    let result;
+    if (eleven) {
+      // Ask for zero retention mode so the recording and transcript stay out of request history.
+      // ElevenLabs allows it only on the enterprise and trial plans, so retry when it is refused.
+      const retention = new URL(url);
+      retention.searchParams.set('enable_logging', 'false');
+      try {
+        result = await send(retention, { headers, body: buildForm() });
+      } catch (error) {
+        if (error.providerStatus !== 403 || !/zrm|retention|enable_logging/i.test(error.providerMessage || ''))
+          throw error;
+        result = await send(url, { headers, body: buildForm() });
+        // The retry stored the transcript, so delete it now that its ID is known.
+        await deleteElevenTranscript(result?.transcription_id);
+      }
+    } else {
+      result = await send(url, { headers, body: buildForm() }, { text: true });
     }
-    const result = await send(url, { headers: eleven ? { 'xi-api-key': apiKey } : bearer, body: form }, { text: !eleven });
     transcript = result?.text;
   }
   const text = typeof transcript === 'string' ? transcript.trim() : '';

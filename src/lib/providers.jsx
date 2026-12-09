@@ -115,6 +115,7 @@ export function createProvider(preset = PRESETS[0]) {
     imageApi: source.imageApi || 'auto',
     icon: source.icon,
     enabled: true,
+    localDeviceId: '',
     models: [],
   };
 }
@@ -139,23 +140,10 @@ export function ModelIcon({ icon = 'hydroxide', size = 20, className = '' }) {
   if (!asset.path) {
     return (
       <span
-        className={`model-icon model-icon-hydroxide ${className}`}
+        className={`brand-mark ${className}`}
         aria-hidden="true"
-        dir="ltr"
-        style={{
-          display: 'inline-flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          width: size,
-          height: size,
-          flexShrink: 0,
-          fontSize: Math.max(10, size * 0.54),
-          fontWeight: 700,
-          letterSpacing: '-0.08em',
-        }}
-      >
-        OH<span style={{ fontSize: '0.65em', alignSelf: 'flex-start' }}>−</span>
-      </span>
+        style={{ width: size, height: size }}
+      />
     );
   }
   return (

@@ -261,11 +261,6 @@ kbd {
 .sidebar-bottom {
   flex-shrink: 0;
 }
-.model-icon-hydroxide {
-  white-space: nowrap;
-  overflow-wrap: normal;
-  line-height: 1;
-}
 .sidebar-brand {
   display: flex;
   align-items: center;
@@ -539,7 +534,7 @@ kbd {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 12px 28px;
+  padding: calc(var(--android-inset-top, 0px) + 12px) 28px 12px;
   gap: 12px;
   border-block-end: 1px solid var(--border-soft);
 }
@@ -1701,20 +1696,6 @@ kbd {
   button:not(:disabled):active {
     transform: scale(0.96);
   }
-  .model-popover,
-  .context-menu {
-    animation: appear 150ms var(--ease-out);
-  }
-  @keyframes appear {
-    from {
-      opacity: 0;
-      transform: translateY(-4px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
-  }
 }
 @media (max-width: 1200px) {
   .sidebar {
@@ -1740,8 +1721,8 @@ kbd {
   position: fixed;
   inset: 0;
   width: auto;
-  padding: max(16px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right))
-    env(safe-area-inset-bottom) max(18px, env(safe-area-inset-left));
+      padding: max(16px, calc(env(safe-area-inset-top) + 16px), calc(var(--android-inset-top, 0px) + 16px))
+    max(18px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(18px, env(safe-area-inset-left));
   transform: translateX(0);
   transition: transform 240ms var(--ease-out), visibility 0s;
 }
@@ -1774,7 +1755,8 @@ kbd {
     min-height: 320px;
   }
   .topbar {
-    padding: max(12px, env(safe-area-inset-top)) 22px 12px;
+    padding: max(12px, calc(env(safe-area-inset-top) + 12px),
+      calc(var(--android-inset-top, 0px) + 12px)) 22px 12px;
     min-height: 68px;
   }
   .topbar-left {

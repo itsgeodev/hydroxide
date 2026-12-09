@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { CaretDown, Check, Info } from '@phosphor-icons/react';
 import { VOICE_FORMATS, VOICE_MAX_SECONDS, normalizeVoice, voiceEndpoint, voiceFormat } from '../../shared/voice.js';
+import AndroidAssistantSettings from './AndroidAssistantSettings.jsx';
 
 export default function VoiceSettings({ voice = normalizeVoice(), onChange, account, onSaveCredential, StoredSecret, SecretInput }) {
   const credentialId = useId();
@@ -45,6 +46,7 @@ export default function VoiceSettings({ voice = normalizeVoice(), onChange, acco
         <h2>Voice</h2>
         <p>Turn microphone recordings into chat messages.</p>
       </header>
+      <AndroidAssistantSettings />
       <div className="settings-field settings-web-key" onKeyDown={(event) => {
         if (!choosing || event.key !== 'Escape') return;
         event.preventDefault();

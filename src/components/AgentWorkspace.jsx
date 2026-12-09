@@ -59,8 +59,10 @@ function AgentMessage({ message, model, streaming, fresh, effects, onToast }) {
 }
 
 function Approval({ request, runAction, route, working }) {
-  const title = { terminal: 'Run a terminal command', edit: 'Change files', external_directory: 'Read outside the workspace' }[request.permission] || request.permission;
-  const detail = request.metadata?.command || request.metadata?.diff || request.patterns?.join('\n');
+  const title = { terminal: 'Run a terminal command', edit: 'Change files', external_directory: 'Read outside the workspace', mcp: 'Run an MCP tool' }[request.permission] || request.permission;
+  const detail = request.permission === 'mcp'
+    ? [request.metadata?.command, request.metadata?.arguments].filter(Boolean).join('\n\n')
+    : request.metadata?.command || request.metadata?.diff || request.patterns?.join('\n');
   const reply = (value) => runAction(route + '/approval/' + request.id, { reply: value });
   return (
     <section className="agent-review" aria-label="Action approval">
@@ -295,16 +297,44 @@ export function useAgentWorkspace({ visible, providers, classifier, fallbackMode
     setMode('ask');
   }
 
-  async function submit(event) {
+  function taskPayload(text) {
+    return {
+      prompt: text, mode, acknowledge: mode === 'none',
+      selection: { provider: model.provider, model: model.id },
+      ...(web?.enabled && { web }),
+      ...(mode === 'auto' && screen && { classifier: { provider: screen.provider, model: screen.id } }),
+    };
+  }
+
+  async function submit(event, { steer = false } = {}) {
     event?.preventDefault();
-    if (!enabled || !sessionsRoute || !draft.trim() || working || busy || starting) return;
+    const text = draft.trim();
+    if (!enabled || !text || working) return;
     if (!model) return onSettings('providers');
     if (mode === 'auto' && (!screen || screen === model)) return onSettings('agent');
+    if (steer || (route && (busy || starting))) {
+      if (!route || !busy) return;
+      setWorking(true);
+      setError('');
+      const view = selectionVersion.current;
+      try {
+        if (steer) await request(route + '/steer', { method: 'POST', data: { message: text } });
+        else await request(route + '/prompt', { method: 'POST', data: { ...taskPayload(text), queue: true } });
+        if (view === selectionVersion.current) setDraft((current) => current === draft ? '' : current);
+        update();
+      } catch (failure) {
+        if (view === selectionVersion.current) setError(failure.message);
+      } finally {
+        setWorking(false);
+      }
+      return;
+    }
+    if (!sessionsRoute || busy || starting) return;
     setWorking(true);
     setError('');
     const view = selectionVersion.current;
     nearBottom.current = true;
-    setLocalPrompt({ text: draft, after: snapshot?.messages.at(-1)?.info.id });
+    setLocalPrompt({ text, after: snapshot?.messages.at(-1)?.info.id });
     onLaunch();
     let thread = sessionId;
     try {
@@ -320,13 +350,7 @@ export function useAgentWorkspace({ visible, providers, classifier, fallbackMode
         }
       }
       await request(sessionsRoute + '/' + thread + '/prompt', {
-        method: 'POST',
-        data: {
-          prompt: draft, mode, acknowledge: mode === 'none',
-          selection: { provider: model.provider, model: model.id },
-          ...(web?.enabled && { web }),
-          ...(mode === 'auto' && { classifier: { provider: screen.provider, model: screen.id } }),
-        },
+        method: 'POST', data: taskPayload(text),
       });
       setDraft((current) => current === draft ? '' : current);
       update();
@@ -338,6 +362,11 @@ export function useAgentWorkspace({ visible, providers, classifier, fallbackMode
     } finally {
       setWorking(false);
     }
+  }
+
+  async function removeQueued(id) {
+    if (!route || !busy) return;
+    if (await runAction(route + '/queue/' + id, undefined, 'DELETE')) update();
   }
 
   async function runAction(path, data, method = 'POST') {
@@ -411,6 +440,8 @@ export function useAgentWorkspace({ visible, providers, classifier, fallbackMode
     snapshot, before, messages, localPrompt, starting, ready: enabled && !!sessionsRoute,
     request, canAddWorkspace: isHere,
     draft, setDraft, model, mode, changeMode, busy, working, loading, dialog, setDialog, route,
+    queue: switching ? [] : snapshot?.queue || [],
+    steer: () => submit(undefined, { steer: true }), removeQueued,
     error: error || pollError || snapshot?.error,
     classifierNeeded: mode === 'auto' && (!screen || screen === model),
     async selectModel(value) {
@@ -455,7 +486,8 @@ export function AgentProjectMenu({ agent }) {
 const toolLabels = {
   list: 'Browsing the workspace', read: 'Reading a file', read_many: 'Reading files', search: 'Searching the workspace',
   write: 'Writing a file', edit: 'Editing a file', remove: 'Removing a file',
-  terminal: 'Running a command', terminal_batch: 'Running commands', checklist: 'Updating the checklist',
+  terminal: 'Running a command', terminal_batch: 'Running commands', batch: 'Running tools together',
+  skill: 'Loading a skill', checklist: 'Updating the checklist',
   web_search: 'Searching the web', read_web_page: 'Reading web pages',
 };
 
@@ -468,7 +500,9 @@ export function AgentActivity({ snapshot }) {
   let label = 'Agent working';
   if (question) label = 'Waiting for your answer';
   else if (approval) label = approval.checking ? 'Reviewing the action' : 'Waiting for your approval';
-  else if (part?.type === 'tool' && part.state?.status === 'running') label = toolLabels[part.tool] || 'Using a tool';
+  else if (part?.type === 'tool' && part.state?.status === 'running') label = toolLabels[part.tool] ||
+    (part.tool?.startsWith('mcp__') ? 'Using an MCP tool' : 'Using a tool');
+  if (snapshot?.queue?.length) label += ` · ${snapshot.queue.length} queued`;
   else if (part?.type === 'reasoning') label = 'Thinking';
   else if (part?.type === 'text') label = 'Writing a response';
   return (

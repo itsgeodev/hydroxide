@@ -45,6 +45,8 @@ export async function agentRequest(route, { method = 'GET', data, signal, userna
   if (response.status === 204) return null;
   const result = await response.json().catch(() => null);
   if (!response.ok || result === null)
-    throw new Error(result?.error || 'Could not reach the local Agent API.');
+    throw Object.assign(new Error(result?.error || 'Could not reach the local Agent API.'), {
+      status: response.status,
+    });
   return result;
 }

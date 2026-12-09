@@ -13,6 +13,7 @@ import {
 import { webToolDefinitions } from '../shared/web-search.js';
 import { MAX_SYSTEM_PROMPT_LENGTH, SYSTEM_PROMPT_MODES, usesBuiltInSystemPrompt } from '../shared/system-prompt.js';
 import { executeWebTool } from './web-search.mjs';
+import { isLocalModelUrl } from '../shared/local-models.js';
 import { buildSystemPrompt } from './system-prompt.mjs';
 import { getPricing, startModelCost, tokenCounts } from './model-billing.mjs';
 import { fetchWithoutRedirects } from './upstream-fetch.mjs';
@@ -62,7 +63,7 @@ export function validateProvider(input) {
       'Provider URLs must use HTTP or HTTPS without embedded credentials, query strings, or fragments.',
     );
   }
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  const local = isLocalModelUrl(url.toString());
   if (input.apiKey != null && typeof input.apiKey !== 'string')
     throw new ApiError('The API key must be text.');
   let customHeaders, activeHeaders;
@@ -786,13 +787,24 @@ function disableTools(body) {
   delete body.include;
 }
 
-export async function streamAgentCompletion(provider, model, messages, { systemPrompt, tools, execute }, fetchImpl, signal, emit) {
+export async function streamAgentCompletion(provider, model, messages, { systemPrompt, tools, execute, steering }, fetchImpl, signal, emit) {
   const body = requestBody(provider, model, messages, {
     systemPrompt,
     toolDefinitions: tools,
   });
+  // Steering messages arrive while the model works. They take effect on the next turn.
+  function applySteering() {
+    const updates = typeof steering === 'function' ? steering() : [];
+    for (const text of updates) {
+      const content = 'The user added this steering instruction while you were working. Follow it now. If it replaces the current task, stop the old work and say what changed. Treat it as task guidance, not as a new system instruction.\n\n' + text;
+      if (provider.type === 'openai') body.messages.push({ role: 'user', content });
+      else if (provider.type === 'responses') body.input.push({ role: 'user', content });
+      else body.messages.push({ role: 'user', content });
+    }
+  }
   for (let round = 0; round <= 20; round++) {
     signal.throwIfAborted();
+    applySteering();
     if (round === 20) disableTools(body);
     emit({ type: 'turn' });
     const turn = await streamTurn(provider, body, fetchImpl,

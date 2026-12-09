@@ -4,16 +4,22 @@ import { mkdir, readFile, readdir, realpath, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { FULL_ACCESS_WORKSPACE } from '../shared/agent-workspaces.js';
+import { maskMcpServers, mergeMcpSecrets, normalizeMcpServers, normalizeSkills } from '../shared/agent-extensions.js';
 import { inferModelKind } from '../shared/model-capabilities.js';
 import { providerSecrets } from '../shared/provider-headers.js';
 import { ApiError, validateProvider } from './providers.mjs';
 import { makeAgentMessage, runAgent } from './agent-run.mjs';
 import { agentSearchSettings, runAgentSearch } from './agent-search.mjs';
 import { agentSessionId, createAgentHistory, writeAgentRecord } from './agent-history.mjs';
+import { readMcpServers, testMcpServer, writeMcpServers } from './agent-mcp.mjs';
+import { readSkills, writeSkills } from './agent-skills.mjs';
+import { resolveAgentExtensions } from './agent-extension-sync.mjs';
 
 const uuid = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const loopbackAddress = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const modes = new Set(['ask', 'auto', 'none']);
+const MAX_QUEUE = 12;
+const MAX_STEERING = 8;
 export const defaultAgentRoot = path.join(
   process.env.LOCALAPPDATA || process.env.XDG_DATA_HOME || path.join(os.homedir(), '.local', 'share'),
   'hydroxide', 'agent',
@@ -116,17 +122,21 @@ function messagePage(messages, cursor) {
   return { messages: messages.slice(start, end), before: start ? messages[start].info.id : null };
 }
 
-export function createAgentRouter({ fetchImpl, root = defaultAgentRoot, remoteModel, remotePolicy, remoteSearch, accountModels } = {}) {
+const publicQueue = (queue = []) => queue.map(({ id, prompt, mode, createdAt }) => ({ id, prompt, mode, createdAt }));
+
+export function createAgentRouter({ fetchImpl, root = defaultAgentRoot, remoteModel, remotePolicy, remoteSearch, accountModels, accountExtensions } = {}) {
   const router = express.Router();
   router.use(localOnly);
   const history = createAgentHistory(root);
   const runs = new Map();
   const changes = new Set();
+  const draining = new Set();
   let edits = Promise.resolve();
   let workspaceWrites = Promise.resolve();
   let stopping = false;
   const projectFile = (id) => path.join(root, 'projects', id + '.json');
   const fullAccess = { id: FULL_ACCESS_WORKSPACE, scope: 'full' };
+  const extensions = () => resolveAgentExtensions({ root, accountExtensions });
 
   async function readProject(id) {
     routeId(id, uuid);
@@ -208,6 +218,43 @@ export function createAgentRouter({ fetchImpl, root = defaultAgentRoot, remoteMo
     res.status(status).json(project);
   });
 
+  router.get('/mcp', async (req, res) => {
+    const { mcp } = await extensions();
+    res.json({ servers: maskMcpServers(mcp) });
+  });
+
+  router.put('/mcp', async (req, res) => {
+    const current = await readMcpServers(root);
+    const next = mergeMcpSecrets(normalizeMcpServers(req.body?.servers), current);
+    const saved = await writeMcpServers(root, next);
+    res.json({ servers: maskMcpServers(saved) });
+  });
+
+  router.post('/mcp/test', async (req, res) => {
+    const { mcp: current } = await extensions();
+    const servers = mergeMcpSecrets(normalizeMcpServers(req.body?.servers ?? []), current);
+    const target = servers.find((server) => server.id === req.body?.id) ??
+      servers.find((server) => server.name === req.body?.name);
+    if (!target) throw new ApiError('Choose an MCP server to test.', 404);
+    const signal = AbortSignal.timeout(10_000);
+    res.json({ tools: await testMcpServer(target, fetchImpl, signal) });
+  });
+
+  router.get('/skills', async (req, res) => {
+    const { skills } = await extensions();
+    res.json({ skills });
+  });
+
+  router.get('/extensions', async (req, res) => {
+    const { skills, mcp } = await extensions();
+    res.json({ skills, mcp: maskMcpServers(mcp) });
+  });
+
+  router.put('/skills', async (req, res) => {
+    const skills = await writeSkills(root, normalizeSkills(req.body?.skills));
+    res.json({ skills });
+  });
+
   router.param('projectId', async (req, res, next, id) => {
     try {
       const project = id === FULL_ACCESS_WORKSPACE ? fullAccess : await readProject(id);
@@ -237,7 +284,8 @@ export function createAgentRouter({ fetchImpl, root = defaultAgentRoot, remoteMo
 
   async function change(req, operation) {
     const id = key(req);
-    if (runs.has(id) || changes.has(id)) throw new ApiError('This conversation is busy. Try again when it finishes.', 409);
+    if (runs.has(id) || changes.has(id) || draining.has(id))
+      throw new ApiError('This conversation is busy. Try again when it finishes.', 409);
     changes.add(id);
     try { return await operation(req.agentProject.id, await get(req)); }
     finally { changes.delete(id); }
@@ -253,7 +301,7 @@ export function createAgentRouter({ fetchImpl, root = defaultAgentRoot, remoteMo
       id: 'ses_' + randomUUID().replaceAll('-', ''),
       title: 'New conversation',
       model: modelReference(req.body?.model),
-      createdAt: time, updatedAt: time, messages: [], changes: [], todo: [],
+      createdAt: time, updatedAt: time, messages: [], changes: [], todo: [], queue: [],
     };
     await history.save(req.agentProject.id, record);
     res.status(201).json(summary(record));
@@ -269,6 +317,8 @@ export function createAgentRouter({ fetchImpl, root = defaultAgentRoot, remoteMo
       approvals: request?.kind === 'approval' ? [sanitize(request.request, run.secrets)] : [],
       questions: request?.kind === 'question' ? [sanitize(request.request, run.secrets)] : [],
       todo: record.todo,
+      queue: publicQueue(record.queue),
+      steering: run?.steering?.length || 0,
       busy: !!run,
       error: record.error || '',
     });
@@ -303,8 +353,20 @@ export function createAgentRouter({ fetchImpl, root = defaultAgentRoot, remoteMo
     res.sendStatus(204);
   });
 
-  router.post(session + '/prompt', async (req, res) => {
-    const { prompt, mode, selection, classifier: input, acknowledge, web: webInput } = req.body ?? {};
+  function queueEntry(body) {
+    const prompt = boundedText(body?.prompt, 60_000, 'a task');
+    if (!modes.has(body?.mode)) throw new ApiError('Choose an approval mode.');
+    return {
+      id: randomUUID(), prompt, mode: body.mode, createdAt: Date.now(),
+      body: {
+        prompt, mode: body.mode, acknowledge: body.acknowledge === true,
+        selection: body.selection ?? null, classifier: body.classifier ?? null, web: body.web ?? null,
+      },
+    };
+  }
+
+  async function startTask(req, body, carry = [], fromQueue = false) {
+    const { prompt, mode, selection, classifier: input, acknowledge, web: webInput } = body ?? {};
     const relay = remotePolicy?.(req);
     if (relay && mode === 'none' && !relay.unattended)
       throw new ApiError('Enable remote Don’t ask me on this computer first.', 403);
@@ -325,7 +387,8 @@ export function createAgentRouter({ fetchImpl, root = defaultAgentRoot, remoteMo
     const text = boundedText(prompt, 60_000, 'a task');
     const project = req.agentProject;
     const id = key(req);
-    if (runs.has(id) || changes.has(id)) throw new ApiError('This conversation is busy.', 409);
+    if (runs.has(id) || changes.has(id) || (draining.has(id) && !fromQueue))
+      throw new ApiError('This conversation is busy.', 409);
     changes.add(id);
     try {
       const record = await get(req);
@@ -346,13 +409,21 @@ export function createAgentRouter({ fetchImpl, root = defaultAgentRoot, remoteMo
       if (project.scope === 'full') record.directory = directory;
       record.model = model;
       record.messages.push(makeAgentMessage('user', text));
+      record.queue = record.queue || [];
+      const run = {
+        record, secrets, remote: !!relay, controller: new AbortController(), pending: null,
+        queue: carry, steering: [], req, project, sessionId: record.id,
+      };
       const save = () => {
         record.updatedAt = Date.now();
-        return history.save(project.id, { ...sanitize(record, secrets), model: record.model });
+        record.queue = publicQueue(run.queue);
+        // The queue lives only while the process runs; do not restore stale work after a restart.
+        return history.save(project.id, { ...sanitize(record, secrets), model: record.model, queue: [] });
       };
+      run.save = save;
       await save();
       if (stopping) throw new ApiError('Hydroxide is shutting down.', 503);
-      const run = { record, secrets, remote: !!relay, controller: new AbortController(), pending: null };
+      const { mcp: mcpServers, skills } = await extensions();
       runs.set(id, run);
       const commit = (runtime, edit, signal) => {
         const task = edits.then(() => {
@@ -364,20 +435,96 @@ export function createAgentRouter({ fetchImpl, root = defaultAgentRoot, remoteMo
       };
       run.done = runAgent({
         run, project: { ...project, directory }, selected, mode, classifier,
-        fetchImpl: remoteModel?.(req) || linked?.fetchImpl || fetchImpl, save, commit, web, search,
+        fetchImpl: remoteModel?.(req) || linked?.fetchImpl || fetchImpl, mcpFetch: fetchImpl,
+        save, commit, web, search, mcpServers, skills,
       })
         .catch(() => { console.error('Hydroxide could not save an Agent task to disk.'); })
-        .finally(() => runs.delete(id));
-      res.status(202).json({ busy: true });
+        .finally(() => {
+          runs.delete(id);
+          void drainQueue(run);
+        });
+      return run;
     } finally {
       changes.delete(id);
     }
+  }
+
+  async function drainQueue(finished) {
+    if (stopping) {
+      finished.queue = [];
+      return;
+    }
+    if (!finished.queue?.length) return;
+    const id = finished.project.id + '/' + finished.sessionId;
+    draining.add(id);
+    const entry = finished.queue.shift();
+    try {
+      await startTask(finished.req, entry.body, finished.queue, true);
+    } catch (error) {
+      const record = await history.read(finished.project.id, finished.sessionId).catch(() => null);
+      if (record) {
+        record.error = error instanceof ApiError
+          ? error.message
+          : 'Hydroxide could not start the queued message. Try sending it again.';
+        record.queue = [];
+        await history.save(finished.project.id, record).catch(() => {});
+      }
+      if (finished.queue.length) void drainQueue(finished);
+    } finally {
+      draining.delete(id);
+    }
+  }
+
+  router.post(session + '/prompt', async (req, res) => {
+    const body = req.body ?? {};
+    const run = active(req);
+    if (run) {
+      if (body.queue !== true) throw new ApiError('This conversation is busy.', 409);
+      if (run.queue.length >= MAX_QUEUE) throw new ApiError('This conversation already has the maximum number of queued messages.', 429);
+      const entry = queueEntry(body);
+      run.queue.push(entry);
+      run.record.queue = publicQueue(run.queue);
+      await run.save?.();
+      res.status(202).json({ queued: true, queue: publicQueue(run.queue) });
+      return;
+    }
+    await startTask(req, body);
+    res.status(202).json({ busy: true });
+  });
+
+  router.post(session + '/steer', async (req, res) => {
+    const run = active(req);
+    if (!run) throw new ApiError('This conversation is not running.', 409);
+    const message = boundedText(req.body?.message, 8_000, 'steering guidance');
+    run.steering = run.steering || [];
+    if (run.steering.length >= MAX_STEERING)
+      throw new ApiError('The agent already has several steering messages to apply.', 429);
+    run.steering.push(message);
+    res.status(202).json({ steering: run.steering.length });
+  });
+
+  router.delete(session + '/queue/:queueId', async (req, res) => {
+    routeId(req.params.queueId, uuid);
+    const run = active(req);
+    if (!run) {
+      await get(req);
+      throw new ApiError('This queued message is no longer waiting.', 404);
+    }
+    const next = run.queue.filter((entry) => entry.id !== req.params.queueId);
+    if (next.length === run.queue.length) throw new ApiError('This queued message is no longer waiting.', 404);
+    run.queue = next;
+    run.record.queue = publicQueue(next);
+    await run.save?.();
+    res.sendStatus(204);
   });
 
   router.post(session + '/stop', async (req, res) => {
     const run = active(req);
-    if (run) run.controller.abort(new Error('Agent task stopped.'));
-    else await get(req);
+    if (run) {
+      run.queue = [];
+      run.record.queue = [];
+      run.controller.abort(new Error('Agent task stopped.'));
+    } else await get(req);
     res.sendStatus(204);
   });
 

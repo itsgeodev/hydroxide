@@ -1,6 +1,7 @@
 import { useId, useRef, useState } from 'react';
 import { Eye, EyeSlash, Plus } from '@phosphor-icons/react';
 import { API_FORMATS } from '../lib/provider-formats.js';
+import { isLocalModelUrl } from '../../shared/local-models.js';
 import ProviderHeaders from './ProviderHeaders.jsx';
 
 export default function CustomProviderForm({ onCreate, onCancel, cloud }) {
@@ -28,7 +29,8 @@ export default function CustomProviderForm({ onCreate, onCancel, cloud }) {
     try {
       url = new URL(baseUrl.trim());
       if (
-        !(cloud ? ['https:'] : ['https:', 'http:']).includes(url.protocol) ||
+        !['https:', 'http:'].includes(url.protocol) ||
+        (cloud && url.protocol === 'http:' && !isLocalModelUrl(baseUrl.trim())) ||
         url.username ||
         url.password ||
         url.search ||
@@ -36,9 +38,9 @@ export default function CustomProviderForm({ onCreate, onCancel, cloud }) {
       )
         throw new Error();
     } catch {
-      setError(
-        `Enter an ${cloud ? 'HTTPS' : 'HTTP or HTTPS'} base URL without embedded credentials, query parameters, or fragments.`,
-      );
+      setError(cloud
+        ? 'Use HTTPS for public providers, or a local address such as http://127.0.0.1:11434/v1.'
+        : 'Enter an HTTP or HTTPS base URL without embedded credentials, query parameters, or fragments.');
       urlInput.current?.focus();
       return;
     }
@@ -64,7 +66,7 @@ export default function CustomProviderForm({ onCreate, onCancel, cloud }) {
       <div className="settings-section-title">
         <div>
           <h3 id={`${formId}-title`}>Connect a custom provider</h3>
-          <p>{cloud ? 'Connect a service with a public HTTPS endpoint.' : 'Connect a compatible service or local server.'}</p>
+          <p>{cloud ? 'Connect a public service, or a local model server on a computer connected to your account.' : 'Connect a compatible service or local server.'}</p>
         </div>
       </div>
       <fieldset className="custom-provider-formats">
@@ -130,7 +132,9 @@ export default function CustomProviderForm({ onCreate, onCancel, cloud }) {
             aria-describedby={`${formId}-url-hint${error ? ` ${formId}-url-error` : ''}`}
           />
           <small id={`${formId}-url-hint`}>
-            Use your provider’s API base URL, including any version or gateway path.
+            {cloud
+              ? 'Use HTTPS for public providers. A local address such as http://127.0.0.1:11434/v1 runs on a connected computer.'
+              : 'Use your provider’s API base URL, including any version or gateway path.'}
           </small>
           {error && (
             <small className="settings-field-error" id={`${formId}-url-error`}>

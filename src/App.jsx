@@ -12,6 +12,7 @@ import {
   GearSix,
   GitDiff,
   Globe,
+  Lightning,
   MagnifyingGlass,
   Microphone,
   Paperclip,
@@ -30,6 +31,7 @@ import Message from './components/Message.jsx';
 import WorkspaceMode from './components/WorkspaceMode.jsx';
 import ChoiceMenu from './components/ChoiceMenu.jsx';
 import VoiceCapture from './components/VoiceCapture.jsx';
+import AssistantPanel from './components/AssistantPanel.jsx';
 import { useVoiceInput, voiceWav } from './lib/voice-input.js';
 import AppDialog, { ConfirmationDialog } from './components/AppDialog.jsx';
 import BackupImportDialog from './components/BackupImportDialog.jsx';
@@ -37,7 +39,8 @@ import { AgentActivity, AgentDialogs, AgentProjectMenu, AgentTranscript, useAgen
 import AgentLaunch from './components/AgentLaunch.jsx';
 import AgentDotField from './components/AgentDotField.jsx';
 import { agentPreference, APPROVAL_MODES } from './lib/agent.js';
-import { AgentDevicePicker, AgentDevicesSettings, useAgentDevices } from './components/AgentDevices.jsx';
+import { AgentConnectionNotice, AgentDevicePicker, AgentDevicesSettings, useAgentDevices } from './components/AgentDevices.jsx';
+import { AgentExtensionsSettings, useAgentExtensions } from './components/AgentExtensions.jsx';
 import { accounts, touchLayout } from '#workspace-edition';
 import brandMark from './assets/hydroxide.svg?raw';
 import {
@@ -90,6 +93,7 @@ const ImageGenerationCard = lazy(() => import('./components/ImageGenerationCard.
 const compactQuery = '(max-width: 800px)';
 const useAccountWorkspace = accounts?.useWorkspace ?? (() => null);
 const useTouchLayout = touchLayout?.useLayout ?? (() => false);
+const assistantRequested = () => new URLSearchParams(window.location.search).get('assistant') === '1';
 const BackupPassword = accounts?.BackupPassword;
 const approvalOptions = APPROVAL_MODES.map(({ id, label }) => ({ value: id, label }));
 
@@ -104,6 +108,9 @@ function download(content, filename, type = 'application/json') {
 
 export default function App({ account: session = null, onSignOut, onConnectAccount }) {
   const account = accounts ? session : null;
+  // Read before the sidebar state initializer: it runs during this render.
+  const [assistantMode] = useState(assistantRequested);
+  const [assistantExpanded, setAssistantExpanded] = useState(false);
   const modifierKey = /Mac|iPhone|iPad/.test(navigator.platform) ? 'Command' : 'Ctrl';
   const [workspace, updateWorkspace] = useState(() => {
     if (account) return accounts.loadWorkspace(account, !touchLayout?.matches());
@@ -128,6 +135,8 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
     }
   });
   const [settingsTab, setSettingsTab] = useState(null);
+  const assistantCompact = assistantMode && !assistantExpanded;
+  const assistantPanelVisible = assistantCompact && !settingsTab;
   const [agentCapabilities, setAgentCapabilities] = useState(null);
   const localAgent = agentCapabilities?.agent === true;
   const agentEnabled = localAgent || (!!account && agentCapabilities?.remoteAgent === true);
@@ -140,7 +149,7 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
   const [compact, setCompact] = useState(() => window.matchMedia(compactQuery).matches);
   const mobileLayout = useTouchLayout();
   const sidebarOverlay = compact || mobileLayout;
-  const [sidebarOpen, setSidebarOpen] = useState(() => !sidebarOverlay);
+  const [sidebarOpen, setSidebarOpen] = useState(() => !sidebarOverlay && !assistantCompact);
   const sidebarModal = sidebarOverlay && sidebarOpen;
   const [chatMenuId, setChatMenuId] = useState(null);
   const [searching, setSearching] = useState(false);
@@ -153,6 +162,8 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
   const passwordRequest = useRef(null);
   const importLock = useRef(false);
   const [completionStatus, setCompletionStatus] = useState('');
+  const [assistantChatId, setAssistantChatId] = useState(null);
+  const assistantChat = useRef(null);
   const [toast, setToast] = useState(workspace.loadError || '');
   const [showNewResponse, setShowNewResponse] = useState(false);
   const [rename, setRename] = useState(null);
@@ -169,9 +180,11 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
     conversation = useRef(null),
     sidebar = useRef(null),
     main = useRef(null),
+    appSurface = useRef(null),
     sidebarTrigger = useRef(null),
     nearBottom = useRef(true);
   const latestWorkspace = useRef(workspace);
+  const linkedChatId = useRef(new URLSearchParams(window.location.search).get('chat'));
   const workspaceChanged = useRef(null);
   const freshMessages = useRef(new Set());
   const setWorkspace = useCallback((update) => {
@@ -181,6 +194,10 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
     updateWorkspace(next);
     workspaceChanged.current?.(before, next);
   }, []);
+  const agentExtensions = useAgentExtensions({
+    account, connection: agentDevices, workspace, setWorkspace,
+    visible: showAgent || settingsTab === 'agent',
+  });
   const cloud = useAccountWorkspace(account, latestWorkspace, setWorkspace);
   workspaceChanged.current = cloud?.workspaceChanged;
   const images = useMemo(() => account
@@ -192,7 +209,7 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
   const setDraft = (draft) => setWorkspace((current) => current.draft === draft ? current : { ...current, draft });
   const setWebEnabled = (webEnabled) => setWorkspace((current) => current.webEnabled === webEnabled ? current : { ...current, webEnabled });
   const motionEnabled = useVisualEffects(settings.effects !== false);
-  useSidebarSwipe(main, sidebar, sidebarOverlay, sidebarOpen, motionEnabled, setSidebarOpen);
+  useSidebarSwipe(appSurface, sidebar, sidebarOverlay, sidebarOpen, motionEnabled, setSidebarOpen);
   const searchProvider = settings.webSearch.provider;
   const searchProviderName = searchProvider === 'exa' ? 'Exa' : 'Tavily';
   const activeChat = chats.find((c) => c.id === currentChatId);
@@ -255,7 +272,14 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
   const composerBusy = showAgent ? agentRunning || agent.working || !agent.ready
     : Boolean(generation || imageTaskStatus) || importingWorkspace;
   const voiceConnection = settings.voice;
+  const assistantChatData = assistantChatId ? chats.find((chat) => chat.id === assistantChatId) : null;
+  const assistantJob = assistantChatId ? chatJobs.jobs.get(assistantChatId) : null;
+  const assistantRemote = assistantChatId ? remoteJob(assistantChatId, 'chat') : null;
+  const assistantBusy = Boolean(assistantJob || assistantRemote);
+  const assistantStreamingId = assistantJob?.messageId || assistantRemote?.messageId || '';
+  const assistantStatus = assistantJob?.status || assistantRemote?.status || '';
   const voice = useVoiceInput(JSON.stringify([showAgent, currentChatId, voiceConnection?.format, voiceConnection?.endpoint]), motionEnabled);
+  const startComposerVoiceRef = useRef(null);
   const voiceCaptured = ['recording', 'ready', 'retry'].includes(voice.phase);
   const voiceWaiting = ['opening', 'transcribing'].includes(voice.phase);
   const micLabel = voice.phase === 'retry' ? 'Retry transcription'
@@ -277,21 +301,22 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
       headers: { ...options.headers, 'X-Hydroxide-Account': account.username },
     });
   }
+  async function transcribeClip(blob, signal) {
+    const descriptor = { format: voiceConnection.format, endpoint: voiceConnection.endpoint };
+    if (voiceFormat(descriptor.format)?.wav) blob = await voiceWav(blob);
+    if (account) await cloud.flush();
+    if (signal?.aborted) throw signal.reason;
+    const body = new FormData();
+    body.set('audio', blob, 'recording');
+    body.set('connection', JSON.stringify(account ? descriptor : voiceConnection));
+    const response = await connectionFetch('/api/transcriptions', { method: 'POST', body, signal });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || typeof result?.text !== 'string' || !result.text.trim())
+      throw new Error(result?.error || 'Could not transcribe the recording. Try again.');
+    return result.text;
+  }
   function finishVoice(sendAfter) {
-    voice.finish(async (blob, signal) => {
-      const descriptor = { format: voiceConnection.format, endpoint: voiceConnection.endpoint };
-      if (voiceFormat(descriptor.format)?.wav) blob = await voiceWav(blob);
-      if (account) await cloud.flush();
-      if (signal.aborted) throw signal.reason;
-      const body = new FormData();
-      body.set('audio', blob, 'recording');
-      body.set('connection', JSON.stringify(account ? descriptor : voiceConnection));
-      const response = await connectionFetch('/api/transcriptions', { method: 'POST', body, signal });
-      const result = await response.json().catch(() => null);
-      if (!response.ok || typeof result?.text !== 'string' || !result.text.trim())
-        throw new Error(result?.error || 'Could not transcribe the recording. Try again.');
-      return result.text;
-    }, (text) => {
+    voice.finish((blob, signal) => transcribeClip(blob, signal), (text) => {
       const draftText = latestWorkspace.current.draft.trimEnd();
       const content = [draftText, text].filter(Boolean).join('\n').slice(0, 100000);
       setDraft(content);
@@ -299,6 +324,16 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
       else requestAnimationFrame(() => composer.current?.focus());
     });
   }
+  function startComposerVoice() {
+    if (showAgent || composerBusy || voiceWaiting || voiceCaptured) return;
+    if (!voiceReady(voiceConnection)) {
+      showSettings('voice');
+      return;
+    }
+    voice.cancel();
+    voice.start();
+  }
+  startComposerVoiceRef.current = startComposerVoice;
   function submitComposer(event) {
     if (showAgent) return agent.submit(event);
     event?.preventDefault();
@@ -433,8 +468,54 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
     return () => media.removeEventListener('change', update);
   }, []);
   useLayoutEffect(() => {
-    setSidebarOpen(!sidebarOverlay);
-  }, [sidebarOverlay]);
+    setSidebarOpen(!sidebarOverlay && !assistantCompact);
+  }, [sidebarOverlay, assistantCompact]);
+  useEffect(() => {
+    if (!assistantMode) return;
+    window.hydroxideAssistant?.settings?.(Boolean(settingsTab));
+  }, [assistantMode, settingsTab]);
+  useEffect(() => {
+    if (!assistantMode) return;
+    window.hydroxideAssistant?.conversation?.(Boolean(assistantChatData?.messages.length));
+  }, [assistantMode, assistantChatData?.messages.length]);
+  useEffect(() => {
+    const start = () => {
+      if (assistantPanelVisible) return;
+      if (settingsTab) {
+        const panelWillStart = assistantMode && !assistantExpanded;
+        setSettingsTab(null);
+        if (!panelWillStart)
+          requestAnimationFrame(() => startComposerVoiceRef.current?.());
+        return;
+      }
+      startComposerVoiceRef.current?.();
+    };
+    window.addEventListener('hydroxide-start-listening', start);
+    return () => window.removeEventListener('hydroxide-start-listening', start);
+  }, [assistantPanelVisible, assistantMode, assistantExpanded, settingsTab]);
+  useEffect(() => {
+    const expand = () => {
+      if (assistantChat.current) {
+        setWorkspace((current) => current.currentChatId === assistantChat.current
+          ? current
+          : { ...current, currentChatId: assistantChat.current });
+      }
+      setAssistantExpanded(true);
+    };
+    const collapse = () => setAssistantExpanded(false);
+    window.addEventListener('hydroxide-assistant-expand', expand);
+    window.addEventListener('hydroxide-assistant-collapse', collapse);
+    window.addEventListener('popstate', collapse);
+    return () => {
+      window.removeEventListener('hydroxide-assistant-expand', expand);
+      window.removeEventListener('hydroxide-assistant-collapse', collapse);
+      window.removeEventListener('popstate', collapse);
+    };
+  }, [setWorkspace]);
+  useEffect(() => {
+    document.documentElement.classList.toggle('assistant-expanded', assistantMode && assistantExpanded);
+    return () => document.documentElement.classList.remove('assistant-expanded');
+  }, [assistantMode, assistantExpanded]);
   useEffect(() => {
     const controller = new AbortController();
     fetch('/api/health', { signal: controller.signal })
@@ -447,6 +528,17 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
     const title = showAgent ? 'Hydroxide Agent' : 'Hydroxide Chat';
     document.title = visibleChatTitle ? `${visibleChatTitle} · ${title}` : title;
   }, [visibleChatTitle, showAgent]);
+  useEffect(() => {
+    const id = linkedChatId.current;
+    if (!id || assistantMode || !/^[A-Za-z0-9-]{1,64}$/.test(id) || !chats.some((chat) => chat.id === id)) return;
+    linkedChatId.current = null;
+    setWorkspace((current) => current.currentChatId === id ? current : { ...current, currentChatId: id });
+    try {
+      history.replaceState(null, '', window.location.pathname);
+    } catch {
+      // A blocked history update must not stop the chat from opening.
+    }
+  }, [chats, assistantMode]);
   useEffect(() => {
     if (!sidebarModal) return;
     const trigger = document.activeElement;
@@ -556,11 +648,11 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
     nearBottom.current = true;
     if (conversation.current)
       conversation.current.scrollTop = visibleChatId ? conversation.current.scrollHeight : 0;
-    if (visibleChatId && !composerBusy && !sidebarModal) main.current?.focus({ preventScroll: true });
-  }, [visibleChatId, showAgent]);
+    if (visibleChatId && !composerBusy && !sidebarModal && !assistantCompact) main.current?.focus({ preventScroll: true });
+  }, [visibleChatId, showAgent, assistantCompact]);
   useEffect(() => {
     const keydown = (event) => {
-      if (document.querySelector('dialog[open]')) return;
+      if (assistantCompact || document.querySelector('dialog[open]')) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setSidebarOpen(true);
@@ -573,7 +665,7 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);
-  }, [sidebarOverlay, showAgent, agent.working]);
+  }, [sidebarOverlay, showAgent, agent.working, assistantCompact]);
   function newChat() {
     if (showAgent) {
       if (agent.working) return;
@@ -924,6 +1016,90 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
         composer.current?.focus();
     }
   }
+  function expandAssistant() {
+    if (assistantChat.current) {
+      setWorkspace((current) => current.currentChatId === assistantChat.current
+        ? current
+        : { ...current, currentChatId: assistantChat.current });
+    }
+    if (!assistantExpanded) {
+      try {
+        history.pushState({ hydroxideAssistant: true }, '', window.location.href);
+      } catch {
+        // A blocked history update must not stop the expansion.
+      }
+    }
+    setAssistantExpanded(true);
+    window.hydroxideAssistant?.open?.();
+  }
+  function regenerateAssistant() {
+    const chat = assistantChat.current
+      ? latestWorkspace.current.chats.find((item) => item.id === assistantChat.current)
+      : null;
+    if (!chat || !model) return;
+    if (chatJobs.current.current.has(chat.id) || remoteJob(chat.id, 'chat')) return;
+    const lastUser = chat.messages.findLastIndex((message) => message.role === 'user');
+    if (lastUser < 0) return;
+    const history = chat.messages.slice(0, lastUser + 1);
+    const assistant = {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      content: '',
+      model: model.name,
+      icon: model.icon || selectedProvider.icon,
+      pending: true,
+    };
+    freshMessages.current.add(assistant.id);
+    setWorkspace((workspace) => ({
+      ...workspace,
+      chats: workspace.chats.map((item) => item.id === chat.id
+        ? { ...item, messages: [...history, assistant], updatedAt: Date.now() }
+        : item),
+    }));
+    runChat(chat.id, history, assistant);
+  }
+  function stopAssistant() {
+    if (assistantChat.current)
+      chatJobs.current.current.get(assistantChat.current)?.controller.abort();
+  }
+  function sendAssistant(content) {
+    const text = content?.trim();
+    if (!text) throw new Error('Say or type a question first.');
+    if (!model) throw new Error('Add a chat model in Hydroxide before using the assistant.');
+    const before = latestWorkspace.current;
+    const existing = assistantChat.current ? before.chats.find((chat) => chat.id === assistantChat.current) : null;
+    const chatId = existing?.id || crypto.randomUUID();
+    if (chatJobs.current.current.has(chatId))
+      throw new Error('Wait for the current answer to finish.');
+    const user = { id: crypto.randomUUID(), role: 'user', content: text };
+    const assistant = {
+      id: crypto.randomUUID(),
+      role: 'assistant',
+      content: '',
+      model: model.name,
+      icon: model.icon || selectedProvider.icon,
+      pending: true,
+    };
+    const conversation = [...(existing?.messages || [])];
+    // A failed or stopped reply with no text must not become an empty model turn.
+    while (conversation.length && conversation[conversation.length - 1].role === 'assistant'
+      && !conversation[conversation.length - 1].content?.trim()) conversation.pop();
+    const history = [...conversation, user];
+    const title = existing?.title || localTitle(text);
+    freshMessages.current.add(user.id).add(assistant.id);
+    assistantChat.current = chatId;
+    setAssistantChatId(chatId);
+    setWorkspace((w) => ({
+      ...w,
+      chats: existing
+        ? w.chats.map((chat) => chat.id === chatId
+          ? { ...chat, messages: [...conversation, user, assistant], updatedAt: Date.now() }
+          : chat)
+        : [{ id: chatId, title, createdAt: Date.now(), updatedAt: Date.now(), messages: [user, assistant] }, ...w.chats],
+    }));
+    window.hydroxideAssistant?.chat?.(chatId, title);
+    runChat(chatId, history, assistant, []);
+  }
   async function send(event, content = latestWorkspace.current.draft) {
     event?.preventDefault();
     if (generation || chatJobs.current.current.has(currentChatId) || imageTask.current || importLock.current) return;
@@ -1205,7 +1381,8 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
 
   return (
     <div
-      className={`app ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'} ${sidebarOverlay ? 'sidebar-overlay' : ''} ${settings.effects === false ? 'effects-off' : ''} ${!motionEnabled ? 'effects-paused' : ''}`}
+      ref={appSurface}
+      className={`app ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'} ${sidebarOverlay ? 'sidebar-overlay' : ''} ${settings.effects === false ? 'effects-off' : ''} ${!motionEnabled ? 'effects-paused' : ''} ${assistantPanelVisible ? 'assistant-active' : ''}`}
       onPointerDownCapture={(event) => playInteraction(event, motionEnabled)}
     >
       <a
@@ -1279,8 +1456,12 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
           Your conversations <span>{conversationCount || ''}</span>
         </div>
         <nav className="chat-list" aria-label="Saved conversations">
-          {conversations.map((chat) => (
-            <div key={chat.id} className={`chat-row ${chat.id === visibleChatId ? 'active' : ''}`}>
+          {conversations.map((chat, index) => (
+            <div
+              key={chat.id}
+              className={`chat-row ${chat.id === visibleChatId ? 'active' : ''}`}
+              style={{ '--row-index': Math.min(index, 5) }}
+            >
               <button
                 className="chat-link"
                 aria-current={chat.id === visibleChatId ? 'page' : undefined}
@@ -1373,7 +1554,7 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
           </button>
         )}
         <div className="sidebar-bottom">
-          <button className="sidebar-settings" onClick={() => showSettings('overview')}>
+          <button className="sidebar-settings" onClick={() => showSettings()}>
             <GearSix size={18} />
             <span>Settings & connections</span>
             <CaretRight size={14} />
@@ -1459,7 +1640,7 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
           }}
         >
           {showAgent ? hasConversation && (
-            <div className="conversation-content"><AgentTranscript agent={agent} effects={motionEnabled} onToast={notify} /></div>
+            <div className="conversation-content chat-enter"><AgentTranscript agent={agent} effects={motionEnabled} onToast={notify} /></div>
           ) : activeChat && (
             <>
               <button
@@ -1478,7 +1659,7 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
                 <ArrowDown size={15} aria-hidden="true" />
                 New response below
               </button>
-              <div className="conversation-content">
+              <div className="conversation-content chat-enter" key={activeChat.id}>
                 {activeChat.messages.map((message, i) => (
                   <Message
                     key={message.id}
@@ -1549,17 +1730,25 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
               {agent.canAddWorkspace && <button type="button" className="secondary-button" onClick={() => agent.setDialog('project')}>Open a workspace</button>}
             </div>
           )}
-          {showAgent && account && !agentDevices.ready && (
-            <div className="agent-remote-note">
-              <span>{agentDevices.active ? 'This computer is offline.' : 'Connect a computer to run Agent tasks.'}</span>
-              <button type="button" className="secondary-button" onClick={() => showSettings('agent')}>Manage devices</button>
-            </div>
-          )}
+          {showAgent && <AgentConnectionNotice connection={agentDevices} onManage={() => showSettings('agent')} />}
           {showAgent && account && agentDevices.ready && !agent.ready && !agent.allowFullAccess && (
             <div className="agent-remote-note">
               <span>Open a workspace on the selected computer to start a task.</span>
               {agent.canAddWorkspace && <button type="button" className="secondary-button" onClick={() => agent.setDialog('project')}>Open a workspace</button>}
             </div>
+          )}
+          {showAgent && agent.queue.length > 0 && (
+            <ol className="agent-queue" aria-label="Queued messages">
+              {agent.queue.map((item, index) => (
+                <li key={item.id}>
+                  <span className="agent-queue-order" aria-hidden="true">{index + 1}</span>
+                  <span className="agent-queue-text" title={item.prompt.slice(0, 300)}>{item.prompt}</span>
+                  <button type="button" className="icon-button" aria-label="Remove queued message"
+                    title="Remove queued message" disabled={agent.working}
+                    onClick={() => agent.removeQueued(item.id)}><X size={13} /></button>
+                </li>
+              ))}
+            </ol>
           )}
           <div
             ref={composerShell}
@@ -1634,7 +1823,7 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
                 aria-describedby={showFullAccessWarning ? 'agent-access-warning composer-help' : 'composer-help'}
                 rows={1}
                 hidden={!showAgent && !visibleDraft && (voiceWaiting || voiceCaptured)}
-                disabled={composerBusy}
+                disabled={showAgent ? agent.working || !agent.ready : composerBusy}
                 maxLength={showAgent ? 60000 : 100000}
               />
               <div className="composer-toolbar">
@@ -1673,7 +1862,7 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
                     <span>Web search</span>
                     {webEnabled && <Check size={12} />}
                   </button>
-                  {showAgent && account && <AgentDevicePicker connection={agentDevices} />}
+                  {showAgent && account && <AgentDevicePicker connection={agentDevices} onManage={() => showSettings('agent')} />}
                   <span className="composer-tool-divider" />
                   {composerModel && (
                     <span className="composer-model-label">
@@ -1691,19 +1880,47 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
                       disabled={composerBusy || voiceWaiting}
                       onClick={() => {
                         if (voiceCaptured) return finishVoice(false);
-                        if (!voiceReady(voiceConnection)) return showSettings('voice');
-                        voice.cancel();
-                        voice.start();
+                        startComposerVoice();
                       }}>
                       {voice.phase === 'recording' ? <Stop size={17} weight="fill" /> : <Microphone size={21} />}
                     </button>
                   )}
-                  {(showAgent ? agent.busy : localGeneration) ? (
+                  {showAgent && agent.busy ? (
+                    <>
+                      <button
+                        className="send-button steer-button"
+                        type="button"
+                        onClick={agent.steer}
+                        disabled={!visibleDraft.trim() || agent.working}
+                        title="Send steering guidance to the running task"
+                        aria-label="Steer the running task"
+                      >
+                        <Lightning size={17} weight="fill" />
+                      </button>
+                      <button
+                        className="send-button"
+                        type="submit"
+                        disabled={!visibleDraft.trim() || agent.working}
+                        title="Queue this message"
+                        aria-label="Queue message"
+                      >
+                        <ArrowUp size={21} weight="bold" />
+                      </button>
+                      <button
+                        className="send-button stop-button"
+                        type="button"
+                        onClick={() => agent.runAction(agent.route + '/stop')}
+                        disabled={agent.working}
+                        aria-label="Stop generating"
+                      >
+                        <Stop size={16} weight="fill" />
+                      </button>
+                    </>
+                  ) : (showAgent ? null : localGeneration) ? (
                     <button
                       className="send-button stop-button"
                       type="button"
-                      onClick={() => showAgent ? agent.runAction(agent.route + '/stop') : localGeneration.controller.abort()}
-                      disabled={showAgent && agent.working}
+                      onClick={() => localGeneration.controller.abort()}
                       aria-label="Stop generating"
                     >
                       <Stop size={16} weight="fill" />
@@ -1744,7 +1961,10 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
             settings={settings}
             compact={compact || Boolean(window.hydroxideNative)}
             agentEnabled={agentEnabled}
-            agentControls={<AgentDevicesSettings connection={agentDevices} account={account} local={localAgent} onConnectAccount={onConnectAccount} />}
+            agentControls={<>
+              <AgentDevicesSettings connection={agentDevices} account={account} local={localAgent} onConnectAccount={onConnectAccount} />
+              <AgentExtensionsSettings extensions={agentExtensions} />
+            </>}
             classifier={classifier}
             onClassifierChange={(value) => {
               setClassifier(value);
@@ -1755,6 +1975,7 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
             live={cloud?.live}
             onSignOut={signOut}
             connectionFetch={connectionFetch}
+            connection={agentDevices}
             onSaveCredential={account ? saveCredential : undefined}
             onAddCloudProvider={account ? addCloudProvider : undefined}
             onChange={updateSettings}
@@ -1845,6 +2066,29 @@ export default function App({ account: session = null, onSignOut, onConnectAccou
         setConfirmation(null);
         confirmation.resolve(accepted);
       }} />}
+      {assistantPanelVisible && (
+        <AssistantPanel
+          chat={assistantChatData}
+          busy={assistantBusy}
+          streamingId={assistantStreamingId}
+          status={assistantStatus}
+          stoppable={Boolean(assistantJob?.controller)}
+          hasModel={Boolean(model)}
+          voiceReady={voiceReady(voiceConnection)}
+          providers={settings.providers}
+          selectedModel={selectedModel}
+          onSelectModel={(value) => {
+            cloud?.live.selectModel(value);
+            setWorkspace((w) => ({ ...w, selectedModel: value }));
+          }}
+          onOpenSettings={() => showSettings('providers')}
+          onExpand={expandAssistant}
+          onRegenerate={regenerateAssistant}
+          onStop={stopAssistant}
+          onTranscribe={transcribeClip}
+          onSend={sendAssistant}
+        />
+      )}
     </div>
   );
 }

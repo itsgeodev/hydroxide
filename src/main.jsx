@@ -4,6 +4,7 @@ import Workspace from '#workspace-entry';
 import { IconContext } from '@phosphor-icons/react';
 import './styles.css';
 import './magic-effects.css';
+import './motion.css';
 
 createRoot(document.getElementById('root')).render(
   <React.StrictMode>

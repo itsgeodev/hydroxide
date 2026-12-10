@@ -1,8 +1,5 @@
 import { useLayoutEffect } from 'react';
 
-// Opening starts near the left side of the screen. The app padding moves the
-// workspace edge inward, so this is wider than a narrow system edge strip.
-const swipeArea = 72;
 const directionThreshold = 10;
 const commitDistance = 64;
 
@@ -22,9 +19,8 @@ export function attachSidebarSwipe(surface, panel, open, animate, setSidebarOpen
         return;
       }
       const touch = event.touches[0];
-      // Opening starts at the left side; closing can start anywhere in the panel.
-      if (!open && (touch.clientX > swipeArea ||
-        event.target.closest('input, textarea, select, [contenteditable], dialog, pre, table'))) return;
+      // Opening starts anywhere on the chat screen; closing can start anywhere in the panel.
+      if (!open && event.target.closest('input, textarea, select, [contenteditable], dialog, pre, table')) return;
 
       gesture = { x: touch.clientX, y: touch.clientY, offset: 0, dragging: false };
     }
